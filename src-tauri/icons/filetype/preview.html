@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>QingmiaoReader 文档图标 · 方案预览</title>
+<style>
+  :root { --ink:#1f2328; --muted:#6b7280; --line:#e5e7eb; }
+  body { margin:0; padding:32px 28px 48px; background:#fff; color:var(--ink);
+         font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif; }
+  h1 { font-size:19px; font-weight:600; margin:0 0 4px; letter-spacing:.01em; }
+  .sub { font-size:13px; color:var(--muted); margin:0 0 26px; }
+  .card { border:1px solid var(--line); border-radius:14px; padding:20px 22px 22px; margin-bottom:18px; }
+  .card h2 { font-size:14px; font-weight:600; margin:0 0 2px; }
+  .card .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:99px;
+               background:#e8f6f4; color:#0f7f73; margin-left:8px; vertical-align:2px; }
+  .note { font-size:12.5px; color:var(--muted); margin:0 0 16px; line-height:1.65; }
+  .row { display:flex; gap:14px; flex-wrap:wrap; }
+  .stage { border-radius:12px; display:flex; align-items:center; justify-content:center;
+           width:200px; height:200px; }
+  .light { background:#fff; border:1px solid var(--line); }
+  .dark  { background:#1e1e1e; border:1px solid #2d2d2d; }
+  .cap { font-size:11px; color:var(--muted); text-align:center; margin-top:7px; }
+  .sizes { display:flex; align-items:flex-end; gap:30px; padding:6px 2px 0; }
+  .sizes .item { display:flex; flex-direction:column; align-items:center; gap:9px; }
+  .sizes .item span { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .explorer { display:flex; align-items:center; gap:11px; font-size:13px; padding:9px 2px; }
+  .darkwrap { background:#1e1e1e; border-radius:10px; padding:16px 18px; margin-top:12px; }
+  .darkwrap .explorer { color:#ccc; }
+  hr.sep { border:0; border-top:1px solid var(--line); margin:26px 0; }
+  .rule { font-size:12.5px; color:#374151; line-height:1.8; }
+  .rule b { color:#0f7f73; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  th, td { border-bottom:1px solid var(--line); padding:7px 8px; text-align:left; }
+  th { font-weight:600; color:#374151; background:#fafafa; }
+  td.n { font-variant-numeric:tabular-nums; color:#0f7f73; }
+  .same { color:#9ca3af; }
+</style>
+</head>
+<body>
+
+<h1>QingmiaoReader 文档图标 · 比例已对齐示例</h1>
+<p class="sub">按示例图逐像素实测换算（示例纸页 105×140 → 本图标 161×215），折角改为向内折、外角透明</p>
+
+<div class="card">
+  <h2>比例对照（实测 vs 现在）</h2>
+  <p class="note">左边是示例图实测值，括号里是占纸页的比例；右边是本图标换算后的实际数值。比例全部一致。</p>
+  <table>
+    <tr><th>项目</th><th>示例实测（纸页 105×140）</th><th>本图标（纸页 161×215）</th></tr>
+    <tr><td>纸页宽高比</td><td class="n">0.750</td><td class="same">0.749</td></tr>
+    <tr><td>折角</td><td class="n">30 × 30　(21.4% 高)</td><td class="n">46　(21.4%)</td></tr>
+    <tr><td>正文线厚</td><td class="n">8　(5.7%)</td><td class="n">12　(5.6%)</td></tr>
+    <tr><td>线间距</td><td class="n">18　(12.9%)</td><td class="n">27.6　(12.8%)</td></tr>
+    <tr><td>线起点（距纸页左）</td><td class="n">21　(20.0%)</td><td class="n">32.2　(20.0%)</td></tr>
+    <tr><td>四条线长度</td><td class="n">57 / 32 / 57 / 43</td><td class="n">87 / 49 / 87 / 66</td></tr>
+    <tr><td>徽标</td><td class="n">40 × 42　(38% × 30%)</td><td class="n">61 × 65　(38% × 30%)</td></tr>
+    <tr><td>徽标底边</td><td class="n">溢出纸页 8（示例实测）</td><td class="n">内缩 2，完全在纸内</td></tr>
+  </table>
+</div>
+
+<div class="card">
+  <h2>方案 A · 青绿徽标 + 白色 M<span class="tag">推荐</span></h2>
+  <p class="note">保留示例里徽标的实心色块重量，只换符号与色相。16px 时仍是一块稳定的青绿。</p>
+  <div class="row">
+    <div><div class="stage light"><svg width="150" height="150" viewBox="0 0 256 256"><use href="#iconA"/></svg></div><div class="cap">浅色背景</div></div>
+    <div><div class="stage dark"><svg width="150" height="150" viewBox="0 0 256 256"><use href="#iconA"/></svg></div><div class="cap">深色背景</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>方案 B · 纯青绿 M 压印</h2>
+  <p class="note">去掉底块，M 直接印在纸上。语义更纯，但小尺寸下笔画偏细。</p>
+  <div class="row">
+    <div><div class="stage light"><svg width="150" height="150" viewBox="0 0 256 256"><use href="#iconB"/></svg></div><div class="cap">浅色背景</div></div>
+    <div><div class="stage dark"><svg width="150" height="150" viewBox="0 0 256 256"><use href="#iconB"/></svg></div><div class="cap">深色背景</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>方案 A · 实尺寸阶梯</h2>
+  <p class="note">资源管理器里真实会出现的就是这几个尺寸。看 32 与 16 是否还能读懂。</p>
+  <div class="sizes">
+    <div class="item"><svg width="96" height="96" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>96</span></div>
+    <div class="item"><svg width="64" height="64" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>64</span></div>
+    <div class="item"><svg width="48" height="48" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>48</span></div>
+    <div class="item"><svg width="32" height="32" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>32</span></div>
+    <div class="item"><svg width="24" height="24" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>24</span></div>
+    <div class="item"><svg width="16" height="16" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>16</span></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>放进资源管理器是什么感觉</h2>
+  <p class="note">重点是：md 图标与程序图标不再混。</p>
+  <div class="explorer"><svg width="16" height="16" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>设计说明.md</span></div>
+  <div class="explorer"><svg width="16" height="16" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>需求评审记录.md</span></div>
+  <div class="explorer"><svg width="16" height="16" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>读书笔记.md</span></div>
+  <div class="darkwrap">
+    <div class="explorer"><svg width="16" height="16" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>设计说明.md</span></div>
+    <div class="explorer"><svg width="16" height="16" viewBox="0 0 256 256"><use href="#iconA"/></svg><span>需求评审记录.md</span></div>
+  </div>
+</div>
+
+<hr class="sep">
+<p class="rule">
+  <b>青绿取值：</b>#17A596 → #0F7F73，与应用图标同色系但沉一档，不跟启动图标抢。<br>
+  <b>折角：</b>外角完全透明，灰片 (46) 贴在折痕内侧，补了两条折痕线（斜边复用轮廓线，不重复描）。<br>
+  <b>徽标：</b>完整落在纸页内，底距纸页底 2px（示例原本溢出 8px，按你的要求改为不溢出）。<br>
+  <b>下一步：</b>定了方案再出 16/24/32/48/64/256 的 .ico，并走 NSIS 钩子把 <code>.md</code> 的 DefaultIcon 指过去（保留双击打开）。
+</p>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="tealA" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17A596"/><stop offset="1" stop-color="#0F7F73"/>
+    </linearGradient>
+    <symbol id="iconA" viewBox="0 0 256 256">
+      <path d="M47 22 H162 L208 68 V237 H47 Z" fill="#F8F9FA"/>
+      <path d="M162 22 L208 68 L162 68 Z" fill="#EDEEEF"/>
+      <path d="M162 22 V68 H208" fill="none" stroke="#CACACB" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M47 22 H162 L208 68 V237 H47 Z" fill="none" stroke="#CACACB" stroke-width="2.5" stroke-linejoin="round"/>
+      <g stroke="#CACACB" stroke-width="12">
+        <path d="M79.2 87.9 H166.6"/><path d="M79.2 115.5 H128.3"/>
+        <path d="M79.2 143.1 H166.6"/><path d="M79.2 170.7 H145.2"/>
+      </g>
+      <rect x="146" y="170" width="61" height="65" rx="15" fill="url(#tealA)"/>
+      <path d="M158 189 H194 V216 H158 Z M165.2 189 L176 212 L186.8 189 Z" fill="#FFFFFF" fill-rule="evenodd"/>
+    </symbol>
+    <symbol id="iconB" viewBox="0 0 256 256">
+      <path d="M47 22 H162 L208 68 V237 H47 Z" fill="#F8F9FA"/>
+      <path d="M162 22 L208 68 L162 68 Z" fill="#EDEEEF"/>
+      <path d="M162 22 V68 H208" fill="none" stroke="#CACACB" stroke-width="2.5" stroke-linecap="round"/>
+      <path d="M47 22 H162 L208 68 V237 H47 Z" fill="none" stroke="#CACACB" stroke-width="2.5" stroke-linejoin="round"/>
+      <g stroke="#CACACB" stroke-width="12">
+        <path d="M79.2 87.9 H160"/><path d="M79.2 115.5 H128.3"/><path d="M79.2 143.1 H150"/>
+      </g>
+      <path d="M154 186 H204 V230 H154 Z M164 186 L179 225 L194 186 Z" fill="url(#tealA)" fill-rule="evenodd"/>
+    </symbol>
+  </defs>
+</svg>
+
+</body>
+</html>

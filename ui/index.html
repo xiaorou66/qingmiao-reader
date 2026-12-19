@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <title>轻瞄阅读器</title>
+  <link rel="stylesheet" href="styles.css">
+  <!-- 首帧防闪白：同步读取 localStorage 里的主题镜像，state.json 仍是事实源 -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('qingmiaoreader.theme');
+        if (t) document.documentElement.dataset.theme = t;
+        var f = localStorage.getItem('qingmiaoreader.fontSize');
+        if (f) document.documentElement.style.setProperty('--doc-font-size', f + 'px');
+        var l = localStorage.getItem('qingmiaoreader.lineHeight');
+        if (l) document.documentElement.style.setProperty('--doc-line-height', l);
+        var df = localStorage.getItem('qingmiaoreader.docFont');
+        if (df) document.documentElement.style.setProperty('--doc-font-family', df);
+      } catch (e) { /* localStorage 不可用时用默认主题 */ }
+    })();
+  </script>
+</head>
+<body>
+  <!-- 图标定义：全部本地内联，零远程引用 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-tree" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M16 4v16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-tree-collapsed" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8 4v16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-outline" viewBox="0 0 24 24"><path d="M4 6h16M8 12h12M8 18h12" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></symbol>
+      <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4h-4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-1.4-1.2-2-1.2-3.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-3.9-4-7-9-7z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/><circle cx="8" cy="11" r="1.3" fill="currentColor"/><circle cx="12" cy="8" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="2.5" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.2 5.2l2.6 2.6M16.2 16.2l2.6 2.6M5.2 18.8l2.6-2.6M16.2 7.8l2.6-2.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-go" viewBox="0 0 24 24"><path d="M4 12h14M13 7l5 5-5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7.3 3h6.9l4.5 4v12q0 2-2 2H7.3q-2 0-2-2V5q0-2 2-2z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M14.2 3v4h4.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="2" fill="none"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24"><path d="M5 4h14l-5.2 6v8.2l-4 2.2V10z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/></symbol>
+      <symbol id="i-blocked" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M12 10v4M12 17v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 7v6M12 16v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path d="M9.5 9a2.6 2.6 0 0 1 5 .9c0 1.8-2.5 2-2.5 3.6M12 17v.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="M11.41 4.48Q12 3.2 12.59 4.48L14.7 9L19.61 9.62Q21 9.8 19.99 10.75L16.4 14.1L17.34 18.94Q17.6 20.3 16.37 19.64L12 17.3L7.63 19.64Q6.4 20.3 6.66 18.94L7.6 14.1L4.01 10.75Q3 9.8 4.39 9.62L9.3 9Z" fill="currentColor"/></symbol>
+      <symbol id="i-star-line" viewBox="0 0 24 24"><path d="M11.41 4.48Q12 3.2 12.59 4.48L14.7 9L19.61 9.62Q21 9.8 19.99 10.75L16.4 14.1L17.34 18.94Q17.6 20.3 16.37 19.64L12 17.3L7.63 19.64Q6.4 20.3 6.66 18.94L7.6 14.1L4.01 10.75Q3 9.8 4.39 9.62L9.3 9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9L17.5 7M10 11v5M14 11v5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div id="app">
+    <header id="topbar">
+      <button id="btn-tree" class="tb-btn" title="收起 / 展开目录树（Ctrl+B）" aria-label="收起或展开目录树">
+        <svg class="ico"><use href="#i-tree"/></svg>
+      </button>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <button id="btn-open" class="tb-btn" title="打开文件夹" aria-label="打开文件夹">
+        <svg class="ico"><use href="#i-open"/></svg>
+      </button>
+      <button id="btn-file" class="tb-btn" title="打开文件（Ctrl+O）" aria-label="打开文件">
+        <svg class="ico"><use href="#i-doc"/></svg>
+      </button>
+        <div class="root-wrap">
+        <input id="root-name" class="root-name" type="text" spellcheck="false" autocomplete="off" placeholder="输入目录或 .md 文件，回车 / 点箭头打开" aria-label="当前目录或文档路径，可直接编辑">
+        <button id="root-clear" class="root-clear" type="button" title="清除当前路径" aria-label="清除当前路径">
+          <svg class="ico"><use href="#i-close"/></svg>
+        </button>
+        <button id="root-star" class="root-star" type="button" title="收藏当前文件夹" aria-label="收藏当前文件夹" hidden>
+          <svg class="ico"><use href="#i-star-line"/></svg>
+        </button>
+      </div>
+      <button id="btn-go" class="path-go" title="打开输入的位置（回车同效）" aria-label="打开输入的位置">
+        <svg class="ico"><use href="#i-go"/></svg>
+      </button>
+      <span class="spacer"></span>
+      <button id="btn-refresh" class="tb-btn" title="刷新当前文档（F5）" aria-label="刷新">
+        <svg class="ico"><use href="#i-refresh"/></svg>
+      </button>
+      <button id="btn-search" class="tb-btn" title="在文档中查找（Ctrl+F）" aria-label="在文档中查找">
+        <svg class="ico"><use href="#i-search"/></svg>
+      </button>
+      <button id="btn-outline" class="tb-btn" title="文档大纲（Ctrl+\）" aria-label="文档大纲">
+        <svg class="ico"><use href="#i-outline"/></svg>
+      </button>
+      <!-- 分隔线：左侧（刷新 / 搜索 / 大纲）操作当前文档，右侧（收藏 / 主题 / 设置 / 帮助）打开弹层 -->
+      <span id="sep-right" class="tb-sep" aria-hidden="true"></span>
+      <button id="btn-fav" class="tb-btn" title="收藏夹" aria-label="收藏夹">
+        <svg class="ico"><use href="#i-star-line"/></svg>
+      </button>
+      <button id="btn-theme" class="tb-btn" title="主题皮肤" aria-label="主题皮肤">
+        <svg class="ico"><use href="#i-palette"/></svg>
+      </button>
+      <button id="btn-settings" class="tb-btn" title="设置" aria-label="设置">
+        <svg class="ico"><use href="#i-gear"/></svg>
+      </button>
+      <button id="btn-help" class="tb-btn" title="帮助" aria-label="帮助">
+        <svg class="ico"><use href="#i-help"/></svg>
+      </button>
+    </header>
+
+    <div id="body">
+      <aside id="sidebar">
+        <div class="tree-filter">
+          <div class="filter-row">
+            <div class="filter-wrap">
+              <input id="filter" type="search" placeholder="筛选文件名…" autocomplete="off" spellcheck="false">
+              <button id="filter-ico" class="filter-ico" type="button" title="筛选" aria-label="筛选" tabindex="-1">
+                <svg class="ico"><use href="#i-filter"/></svg>
+              </button>
+            </div>
+            <button id="btn-refresh-tree" class="tree-refresh" type="button" title="刷新当前目录（Ctrl+R）" aria-label="刷新当前目录">
+              <svg class="ico"><use href="#i-refresh"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="tree" role="tree" tabindex="0" aria-label="文档目录树"></div>
+        <div id="tree-stat" class="tree-stat"></div>
+      </aside>
+      <div id="splitter" title="拖拽调整目录树宽度"></div>
+
+      <main id="main">
+        <div id="tabs" role="tablist" hidden></div>
+        <button id="tab-l" class="tab-scroll tab-scroll-l" type="button" title="向左滚动标签" aria-label="向左滚动标签" hidden>
+          <svg class="ico"><use href="#i-chevron"/></svg>
+        </button>
+        <button id="tab-r" class="tab-scroll tab-scroll-r" type="button" title="向右滚动标签" aria-label="向右滚动标签" hidden>
+          <svg class="ico"><use href="#i-chevron"/></svg>
+        </button>
+        <div id="netbar" class="bar" hidden></div>
+        <div id="errbar" class="bar bar-err" hidden></div>
+        <div id="renderbar" class="bar bar-render" hidden>
+          <span class="bar-text">正在渲染大文档…</span>
+          <span class="bar-track"><i></i></span>
+        </div>
+        <div id="searchbar" hidden>
+          <input id="search-input" type="search" placeholder="在当前文档中查找…" autocomplete="off" spellcheck="false">
+          <span id="search-count"></span>
+          <button class="sbtn" data-search="folder" title="在当前文件夹的所有文档中查找">全目录查找</button>
+          <button class="sbtn" data-search="prev" title="上一个（Shift+Enter）">上一个</button>
+          <button class="sbtn" data-search="next" title="下一个（Enter）">下一个</button>
+          <button class="sbtn sbtn-close" data-search="close" title="关闭（Esc）" aria-label="关闭查找">
+            <svg class="ico"><use href="#i-close"/></svg>
+          </button>
+        </div>
+        <div id="fsearch" class="fsearch" hidden></div>
+        <div class="doc-row">
+          <div class="scroller-wrap">
+            <div id="scroller">
+              <article id="doc" hidden></article>
+              <section id="empty" hidden></section>
+            </div>
+            <button id="back-top" class="back-top" type="button" title="回到文档顶部" aria-label="回到文档顶部">
+              <svg class="ico"><use href="#i-chevron"/></svg>
+            </button>
+          </div>
+          <aside id="outline" hidden></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="panel-theme" class="panel" hidden></div>
+  <div id="panel-settings" class="panel" hidden></div>
+  <div id="panel-help" class="panel" hidden></div>
+  <div id="panel-fav" class="panel" hidden></div>
+  <div id="modal" class="modal" hidden></div>
+  <div id="lightbox" class="lightbox" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+
+
+</body>
+</html>

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>托盘菜单</title>
+  <style>
+    /* 自绘托盘菜单：字号 14、行高与上下留白都比系统原生菜单大，便于点击。
+       无边框窗口由透明背景 + 圆角实现，配色跟随轻量中性色，不依赖主窗口样式表。 */
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      overflow: hidden;
+      font-family: "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    #menu {
+      box-sizing: border-box;
+      width: 100vw;
+      height: 100vh;
+      padding: 5px;
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      border-radius: 9px;
+      background: #FFFFFF;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+    }
+    #quit {
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      width: 100%;
+      height: 100%;
+      padding: 0 14px;              /* 左右留白，文字不贴边 */
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: #1D2126;
+      font: 14px/1.2 "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+      text-align: left;
+      cursor: pointer;
+    }
+    #quit:hover { background: #ECEEF2; }
+    #quit:active { background: #E4E6EA; }
+  </style>
+</head>
+<body>
+  <div id="menu"><button id="quit" type="button">退出轻瞄</button></div>
+  <script src="traymenu.js"></script>
+</body>
+</html>

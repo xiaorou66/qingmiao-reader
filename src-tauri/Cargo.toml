@@ -1,0 +1,26 @@
+[package]
+name = "qingmiaoreader"
+version = "1.0.0"
+license = "PolyForm-Noncommercial-1.0.0"
+description = "轻瞄阅读器 / Qingmiao Reader —— 只看不改的 Markdown 阅读器"
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-dialog = "2.0.0-rc.8"
+tauri-plugin-opener = "2.5.5"
+notify = "8.2.0"
+encoding_rs = "0.8.35"
+chrono = "0.4"
+tauri-plugin-single-instance = "2.5.5"
+
+[target.'cfg(windows)'.dependencies]
+# 仅用于 trim_memory：调 WebView2 的 MemoryUsageTargetLevel 接口触发渲染进程回收
+webview2-com = "0.39"
+windows-core = "0.62"

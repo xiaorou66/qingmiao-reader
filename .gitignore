@@ -1,0 +1,40 @@
+# 依赖（可重建，体积大）
+node_modules/
+
+# esbuild 产出的依赖包（可由 npm run vendor 重建）
+ui/vendor/
+
+# 打包产物（时间戳目录，每次打包新建）
+dist/
+out/
+release-*/
+
+# 日志与临时
+*.log
+.tmp/
+.sheet-materials/
+
+# 内部产品/开发设计文档（独立私有仓库，不随公开仓库上传）
+docs/design/
+/*.miora
+
+# WorkBuddy 本地会话记忆（仅本机保留，不随公开仓库上传）
+.workbuddy/
+
+# 本地测试文件
+testdocs/
+
+# 本地环境变量
+.env
+.env.local
+
+# 系统 / 编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Tauri / Rust 构建产物
+src-tauri/target/
+src-tauri/gen/

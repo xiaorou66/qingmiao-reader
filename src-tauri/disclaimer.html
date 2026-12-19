@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>免责声明 · 轻瞄阅读器</title>
+<style>
+  :root {
+    --bg: #FFFFFF;
+    --surface: #F7F8FA;
+    --surface-2: #EFF1F4;
+    --border: #E4E6EA;
+    --border-strong: #D3D6DC;
+    --text: #1D2126;
+    --text-2: #59606A;
+    --text-3: #8A919B;
+    --accent: #2F6FED;
+    --accent-soft: #E9F0FE;
+    --code-bg: #F6F7F9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1B1E23;
+      --surface: #202429;
+      --surface-2: #282D33;
+      --border: #31363D;
+      --border-strong: #3D434B;
+      --text: #E6E9EE;
+      --text-2: #A7AFB9;
+      --text-3: #7B838E;
+      --accent: #6C9BFF;
+      --accent-soft: #263042;
+      --code-bg: #23272D;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--surface);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 15px;
+    line-height: 1.85;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 56px 28px 96px;
+  }
+  .brand {
+    font-size: 13px;
+    color: var(--text-3);
+    letter-spacing: .03em;
+    margin-bottom: 40px;
+  }
+  .brand .sep { color: var(--border-strong); }
+  h1 {
+    font-size: 30px;
+    line-height: 1.3;
+    margin: 0 0 10px;
+    font-weight: 650;
+    letter-spacing: -.01em;
+  }
+  .meta {
+    color: var(--text-3);
+    font-size: 13px;
+    margin-bottom: 36px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .intro {
+    color: var(--text-2);
+    margin: 0 0 40px;
+  }
+  section { margin: 0 0 34px; }
+  h2 {
+    font-size: 17px;
+    font-weight: 620;
+    margin: 0 0 12px;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  h2 .no {
+    flex: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-radius: 6px;
+    padding: 1px 8px;
+    line-height: 1.7;
+    letter-spacing: .04em;
+  }
+  p { margin: 0 0 12px; color: var(--text-2); }
+  p:last-child { margin-bottom: 0; }
+  strong { color: var(--text); font-weight: 600; }
+  ul { margin: 0 0 12px; padding-left: 22px; color: var(--text-2); }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: .92em;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: var(--text);
+  }
+  .note {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin: 0 0 34px;
+  }
+  .note .note-title {
+    font-size: 13px;
+    font-weight: 620;
+    color: var(--text);
+    margin: 0 0 6px;
+  }
+  .note p { font-size: 14px; margin: 0; }
+  footer {
+    margin-top: 56px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--text-3);
+  }
+  footer p { color: var(--text-3); font-size: 13px; margin: 0 0 6px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <div class="brand">
+    <span>Qingmiao Reader</span>
+    <span class="sep">·</span>
+    <span>轻瞄阅读器</span>
+  </div>
+
+  <h1>免责声明</h1>
+  <div class="meta">适用版本：v0.1.14 及后续版本 · 生效日期：2026 年 12 月 15 日</div>
+
+  <p class="intro">本声明说明轻瞄阅读器（以下简称「本软件」）的能力边界与责任范围。使用本软件即表示你已阅读并理解以下内容。</p>
+
+  <div class="note">
+    <div class="note-title">一句话摘要</div>
+    <p>本软件只读取本地 Markdown 文档、不修改源文件、不联网、不上传任何数据。它按「现状」提供，请自行备份重要文件。</p>
+  </div>
+
+  <section>
+    <h2><span class="no">01</span>只读，不修改源文件</h2>
+    <p>本软件定位是阅读器，不提供编辑与保存能力。打开、浏览、查找、调整主题与字号等常规操作<strong>不会改动你的源文件内容</strong>，文件哈希保持不变。</p>
+    <p>但本软件不对文件本身的完整性负责：磁盘故障、同步软件、其他程序或系统异常造成的文件损坏或丢失，与本软件无关。<strong>重要文档请自行备份</strong>。</p>
+  </section>
+
+  <section>
+    <h2><span class="no">02</span>网络内容由你决定是否加载</h2>
+    <p>本软件不主动发起任何网络请求——不检查更新、不上报使用数据、不拉取远程配置。文档中的网络图片、音视频等远程资源<strong>默认被拦截</strong>，以占位块显示。</p>
+    <p>只有当你主动点击「加载网络资源」，或在设置中设为默认加载后，这些资源才会从网络获取。这些资源由第三方提供，其内容、可用性与安全性由提供方负责，本软件不审阅、不担保，也不对其造成的影响承担责任。</p>
+  </section>
+
+  <section>
+    <h2><span class="no">03</span>本地存储与隐私</h2>
+    <p>最近打开的文件路径、已打开的标签、阅读位置、窗口尺寸、设置与运行日志，仅保存在<strong>本机</strong>应用数据目录，不会上传到任何服务器。</p>
+    <p>卸载本软件时，上述数据会被一并删除，不留「读过哪些本地文件」的记录。如不希望保留阅读痕迹，卸载即可；如需留存，请自行备份。</p>
+  </section>
+
+  <section>
+    <h2><span class="no">04</span>按「现状」提供</h2>
+    <p>本软件按「现状」提供，不附带任何形式的保证，包括但不限于对适销性、特定用途适用性及不侵权的默示保证。作者不保证软件在所有环境下均无错误、不间断运行，也不保证所有 Markdown 扩展、字体或超大文档都能被完美呈现。</p>
+    <p>已知的能力边界（如查找命中上限、大文档分块、字体子集对生僻字的回退等）以软件内「帮助中心」与 README 的说明为准。</p>
+  </section>
+
+  <section>
+    <h2><span class="no">05</span>许可与第三方组件</h2>
+    <p>本软件按 <strong>PolyForm Noncommercial 1.0.0</strong> 授权：个人学习、研究、娱乐等非商业用途可免费使用；任何以商业利益或报酬为目的的使用，须另行取得作者授权。完整条款见安装包内的 <code>LICENSE.txt</code>。</p>
+    <p>内置的正文字体与渲染库（marked、DOMPurify、highlight.js、KaTeX、Mermaid 等）按各自许可授权，声明见安装目录下的 <code>THIRD-PARTY-NOTICES.txt</code>。再分发时请一并保留许可证与版权声明。</p>
+  </section>
+
+  <section>
+    <h2><span class="no">06</span>适用与更新</h2>
+    <p>本软件面向 Windows 10 / 11 x64。软件可能随版本更新调整功能与本声明内容，最新版本以你所使用的安装包内附带的文本为准。</p>
+    <p>如有建议或问题，可通过「关于轻瞄」页提供的联系方式反馈。</p>
+  </section>
+
+  <footer>
+    <p>轻瞄阅读器 Qingmiao Reader · 只读、快速、排版舒服</p>
+    <p>本声明为使用说明的一部分，与随包许可文件共同适用；如有不一致，以许可文件正文为准。</p>
+  </footer>
+
+</div>
+</body>
+</html>

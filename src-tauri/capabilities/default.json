@@ -1,0 +1,14 @@
+{
+  "identifier": "default",
+  "description": "主窗口权限：只放行 Tauri 核心能力 + 打开文件夹对话框 + 用系统默认程序打开 http(s) 链接与 mailto。不引入 fs 插件，因此没有任何文件读写权限；读文件走第 2 步的自写命令（scan_dir / read_text / read_image / file_stat）。",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-title",
+    "dialog:allow-open",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "http://*" }, { "url": "https://*" }, { "url": "mailto:*" }]
+    }
+  ]
+}
