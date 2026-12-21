@@ -7,7 +7,8 @@ import {
   readPositions, resetSettings, hooks, isBuiltin, clearNetAllowed,
   FONT_SIZE_OPTS, LINE_HEIGHT_OPTS, NET_OPTS,
 } from './state.js';
-import { pickFolder, pickFile, openExternal, errText, fileStat, errKind, openLogDir, openLegalDoc, takeStartupPath } from './ipc.js';
+import { pickFolder, pickFile, openExternal, openCacheDir, errText, fileStat, errKind, takeStartupPath } from './ipc.js';
+import { isMarkdownHref, isMediaHref, isImage, isMedia, isTextTab, isCode, isPlain, isOpenable, isOffice } from './filetypes.js';
 import { log, errMsg, initLog, swallow } from './log.js';
 import {
   initTheme, applyTheme, renderThemePanel, setTheme,
@@ -19,7 +20,7 @@ import {
   revealActivePath, revealFirstEntry, syncRootClear, refreshFolder,
 } from './tree.js';
 import { activateTab, closeTab, cycleTab, initTabs, pruneUnknownBuiltinTabs, renderTabs, findTab, openTab, openHelpPage, closeAllTabs, reopenClosedTab } from './tabs.js';
-import { renderHelpPanel } from './help.js';
+import { renderHelpPanel, initDevMode } from './help.js';
 import { initFavorites, renderFavoritesPanel } from './favorites.js';
 import { refreshActive, initRefresh, syncRefreshBtn } from './refresh.js';
 import { recordNow, initPositionRecorder, cleanupOrphans, clearPositions } from './position.js';
@@ -33,7 +34,7 @@ import { initLightbox, closeLightbox } from './lightbox.js';
 import { initWatch, rewatchAll } from './watch.js';
 import { initDragDrop } from './dragdrop.js';
 import { resolveLocalPath } from './render.js';
-import { $, esc, toast, confirmDialog, hideErrBar, toFwdPath, samePath, toDisplayPath, safeDecode, dirName } from './dom.js';
+import { $, esc, toast, confirmDialog, officeDialog, hideErrBar, toFwdPath, samePath, toDisplayPath, safeDecode, dirName, baseName } from './dom.js';
 import { scrollToAnchor } from './anchorscroll.js';
 import { initBackToTop } from './backtotop.js';
 
@@ -51,15 +52,26 @@ async function chooseFolder() {
   await openFolder(dir);
 }
 
-/** 打开单个 md：以它所在目录为根加载左树，再打开这份文档。返回是否真的打开了。 */
+/** 打开单个文件：以它所在目录为根加载左树，再打开这份文档。返回是否真的打开了。 */
 async function openFileWithRoot(file) {
   const norm = toFwdPath(file);
+  // 类型闸门放在这个总入口：调用方里 openIncoming / commitRootPath / 拖入都已先判过
+  // isOpenable，但**文件对话框**只靠过滤器管「显示」、不管「校验」——用户在对话框里
+  // 手打文件名仍能返回任意路径。不拦的话 .zip 会被 readText 读成乱码再当 markdown 渲染。
+  if (!isOpenable(norm)) {
+    if (isOffice(norm)) await officeDialog(norm);
+    else toast('不支持打开该文件类型：' + baseName(norm), 'warn');
+    return false;
+  }
   const dir = dirName(norm);
-  const ok = await loadFolder(dir);
-  if (!ok) return false;
+  // 先过打开闸门（超限 / 取消 / 标签上限），成功才加载目录。
+  // 以前先 loadFolder 再 openTab：拖入一个 >200MB 的视频被拒后，左树与顶栏路径
+  // 却已经切到了它所在的目录，看起来像「目录换了、文件没开」。
+  // 成功时 activateTab 会按标签的 root 触发 loadFolder，把左树与路径切到 dir。
+  const opened = await openTab(norm, dir);   // activateTab 内记录最近打开的文件
+  if (!opened) return false;
   cleanupOrphans(dir, state.entries);
   hideErrBar();
-  await openTab(norm);   // activateTab 内记录最近打开的文件
   saveState();
   return true;
 }
@@ -128,14 +140,15 @@ function listenOpenPath() {
 async function openIncoming(rawPath) {
   const p = toFwdPath(rawPath);
   if (!p) return false;
-  // 与后端 MD_EXTS / 文件关联一致：.markdown 也认，否则双击它只会得到一句「只能打开 .md」
-  if (/\.(md|markdown)$/i.test(p)) return openFileWithRoot(p);
+  // 与文件关联 / 拖拽保持一致：Markdown、代码 / 配置与图片都按「以所在目录为根」打开
+  if (isOpenable(p)) return openFileWithRoot(p);
 
-  // 不带 Markdown 后缀：用 file_stat 区分「文件夹」与「别的文件」（与拖拽同一套判定，
+  // 不带受支持后缀：用 file_stat 区分「文件夹」与「别的文件」（与拖拽同一套判定，
   // 它对目录返回 kind='not_a_file'，不需要新增命令）。
   try {
     await fileStat(p);
-    toast('只能直接打开文件夹或 .md / .markdown 文件', 'warn');
+    if (isOffice(p)) await officeDialog(p);
+    else toast('不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频', 'warn');
     return false;
   } catch (e) {
     if (errKind(e) === 'not_a_file') return openFolder(p);
@@ -236,11 +249,11 @@ let pendingDocFont = null;
 // 自定义下拉弹出层的展开状态（原生 select 弹出层无法定制分隔线/hover/阴影，故自绘）。
 let fontPopOpen = false;
 
-function seg(key, items, cur, cls = '') {
+function seg(key, items, cur, cls = '', off = false) {
   return (
     `<span class="seg${cls ? ' ' + cls : ''}">` +
     items.map(([v, label]) =>
-      `<button data-${key}="${v}" class="${String(v) === String(cur) ? 'is-on' : ''}">${esc(label)}</button>`
+      `<button data-${key}="${v}"${off ? ' disabled' : ''} class="${String(v) === String(cur) ? 'is-on' : ''}">${esc(label)}</button>`
     ).join('') +
     `</span>`
   );
@@ -250,6 +263,41 @@ function renderSettingsPanel() {
   const p = $('#panel-settings');
   if (!p) return;
   const s = state.settings;
+  // 当前标签用不到的设置项：置灰且不可点，但**绝不改 state.settings**——
+  // 那是长期偏好，打开一张图 / 一份代码不该把它改掉（与大纲按钮同一口径）。
+  //
+  // 判定依据是 CSS 的实际作用范围，不是「看起来无关」：
+  //  · 代码 / 配置视图走 #doc pre code —— line-height 固定 1.8、font-family: var(--font-mono) 写死，
+  //    只有 font-size 是 .875em（相对正文字号），所以**字号仍有效**，行高与字体无效。
+  //  · 纯文本视图（txt / rst / log / env / mdx）仍走代码视图，字号有效、字体跟随正文字体可调，
+  //    行高仍固定 1.8；网络策略无效。CSS 见 #doc .code-view.is-plain code。
+  //  · 图片 / 音视频查看器在独立的 #imgview / #mediaview 容器里，不在 #doc 内，四项全部无效。
+  //  · 它们都没有远程资源，网络策略自然也无效。
+  const active = state.session.active;
+  const onImage = !!active && isImage(active);
+  const onMedia = !!active && isMedia(active);
+  const onCode = !!active && isCode(active);
+  const onPlain = !!active && isPlain(active);
+  const onViewer = onImage || onMedia;
+  const offSize = onViewer;
+  const offLine = onViewer || onCode;
+  const offFont = onViewer || (onCode && !onPlain);
+  const offNet = onViewer || onCode;
+  const WHY_IMG = '图片预览不受此项影响（切回 Markdown 文档后可调）';
+  const WHY_MEDIA = '音视频播放不受此项影响（切回 Markdown 文档后可调）';
+  const WHY_CODE = '代码 / 配置视图不受此项影响（切回 Markdown 文档后可调）';
+  const WHY_PLAIN_LINE = '纯文本视图行高固定为 1.8（切回 Markdown 文档后可调）';
+  const WHY_PLAIN_NET = '纯文本视图不受此项影响（切回 Markdown 文档后可调）';
+  // 置灰行整行压暗并带悬停说明；whyText 传空串表示这一行不加说明
+  const prow = (off, whyText, cls = 'prow-typo') =>
+    `<div class="${cls ? `prow ${cls}` : 'prow'}${off ? ' is-off' : ''}"${off && whyText ? ` title="${whyText}"` : ''}>`;
+  const whyOf = (off, kind = '') => {
+    if (!off) return '';
+    if (onImage) return WHY_IMG;
+    if (onMedia) return WHY_MEDIA;
+    if (onPlain) return kind === 'line' ? WHY_PLAIN_LINE : WHY_PLAIN_NET;
+    return WHY_CODE;
+  };
   // 字体下拉：系统组在前 → 细线分隔 → 打包组在后；当前选中取暂存值（未应用前不改 state）
   // 弹出层用自定义 DOM 而非原生 select——原生弹出层由系统渲染，分隔线/hover/阴影/主题色都无法定制。
   const shownFont = pendingDocFont || s.docFont;
@@ -260,33 +308,38 @@ function renderSettingsPanel() {
         `<span class="font-opt-name">${esc(f.name)}</span>` +
         `<span class="font-opt-check">✓</span></button>`
       ).join('');
+  // 置灰时强制收起下拉：触发器已禁用，菜单若还开着就成了「点不到开关却能选值」的怪状态
+  const menuOpen = fontPopOpen && !offFont;
   const fontRow =
-    `<div class="prow prow-typo"><span class="plabel">字体</span>` +
+    prow(offFont, whyOf(offFont, 'font')) +
+    `<span class="plabel">字体</span>` +
     `<div class="font-select" data-font-select>` +
-      `<button type="button" class="font-select-trigger" data-font-toggle>` +
+      `<button type="button" class="font-select-trigger" data-font-toggle${offFont ? ' disabled' : ''}>` +
         `<span class="font-select-value">${esc(fontName(shownFont))}</span>` +
         `<span class="font-select-arrow">▾</span>` +
       `</button>` +
-      `<div class="font-menu"${fontPopOpen ? '' : ' hidden'}>` +
+      `<div class="font-menu"${menuOpen ? '' : ' hidden'}>` +
         fontOpts('system') +
         `<div class="font-menu-sep"></div>` +
         fontOpts('bundled') +
       `</div>` +
     `</div>` +
-    `<button class="btn-apply" data-act="apply-font"${pendingDocFont && pendingDocFont !== s.docFont ? '' : ' disabled'}>应用字体</button>` +
+    `<button class="btn-apply" data-act="apply-font"${offFont || !pendingDocFont || pendingDocFont === s.docFont ? ' disabled' : ''}>应用字体</button>` +
     `</div>`;
   p.innerHTML =
     `<div class="psec"><h3>内容排版</h3>` +
-    `<div class="prow prow-typo"><span class="plabel">字号</span>` +
-    seg('fontsize', FONT_SIZE_OPTS, s.fontSize) +
+    prow(offSize, whyOf(offSize)) +
+    `<span class="plabel">字号</span>` +
+    seg('fontsize', FONT_SIZE_OPTS, s.fontSize, '', offSize) +
     `</div>` +
-    `<div class="prow prow-typo"><span class="plabel">行高</span>` +
-    seg('lineheight', LINE_HEIGHT_OPTS, s.lineHeight) +
+    prow(offLine, whyOf(offLine, 'line')) +
+    `<span class="plabel">行高</span>` +
+    seg('lineheight', LINE_HEIGHT_OPTS, s.lineHeight, '', offLine) +
     `</div>` + fontRow +
     `</div>` +
     `<div class="psec"><h3>网络资源加载策略</h3>` +
-    `<div class="prow">` +
-    seg('netmode', NET_OPTS, s.net, 'seg-net') +
+    prow(offNet, whyOf(offNet, 'net'), '') +
+    seg('netmode', NET_OPTS, s.net, 'seg-net', offNet) +
     `</div></div>` +
     `<div class="psec psec-sep"><h3>阅读效果重置</h3>` +
     `<div class="prow"><span class="plabel">全部设置恢复默认</span>` +
@@ -324,6 +377,7 @@ function initPanels() {
       // 字体下拉：展开/收起弹出层（只切状态与 hidden，不重渲染，避免闪烁）
       const tog = e.target.closest('[data-font-toggle]');
       if (tog) {
+        if (tog.disabled) return;   // 置灰行：合成事件仍会派发，disabled 只挡真人点击
         fontPopOpen = !fontPopOpen;
         const menu = tog.parentElement.querySelector('.font-menu');
         if (menu) menu.hidden = !fontPopOpen;
@@ -332,6 +386,9 @@ function initPanels() {
       // 选字体：仅暂存（正文此刻不变），收起菜单并重渲染让「应用字体」亮起
       const opt = e.target.closest('[data-font-id]');
       if (opt) {
+        // 触发器置灰时菜单不该开着；万一开着（面板切标签前就展开了），选项也必须一并拦住
+        const trig = ps.querySelector('[data-font-toggle]');
+        if (trig && trig.disabled) return;
         pendingDocFont = opt.dataset.fontId;
         fontPopOpen = false;
         // renderSettingsPanel 会同步重建 DOM，使 e.target 脱离文档树；
@@ -342,6 +399,7 @@ function initPanels() {
       }
       const fs = e.target.closest('[data-fontsize]');
       if (fs) {
+        if (fs.disabled) return;
         const label = fs.textContent.trim();
         const r = await setFontSize(Number(fs.dataset.fontsize));
         renderSettingsPanel();
@@ -351,6 +409,7 @@ function initPanels() {
       }
       const lh = e.target.closest('[data-lineheight]');
       if (lh) {
+        if (lh.disabled) return;
         const label = lh.textContent.trim();
         const r = await setLineHeight(Number(lh.dataset.lineheight));
         renderSettingsPanel();
@@ -358,7 +417,9 @@ function initPanels() {
         else toast('行高已切换为「' + label + '」，但设置保存失败：' + r.err, 'warn', 3500);
         return;
       }
-      if (e.target.closest('[data-act="apply-font"]')) {
+      const applyBtn = e.target.closest('[data-act="apply-font"]');
+      if (applyBtn) {
+        if (applyBtn.disabled) return;
         if (!pendingDocFont || pendingDocFont === state.settings.docFont) return;
         const r = await setDocFont(pendingDocFont);
         if (r.reason === 'font-load') {
@@ -375,6 +436,7 @@ function initPanels() {
       }
       const net = e.target.closest('[data-netmode]');
       if (net) {
+        if (net.disabled) return;   // 图片 / 代码标签下网络策略无效，置灰时不得写盘改偏好
         const label = net.textContent.trim();
         state.settings.net = net.dataset.netmode;
         // 策略变了，「本次放行」的旧承诺作废（否则用户切回「默认不加载」后刷新，资源仍然被放行）
@@ -428,6 +490,14 @@ function initPanels() {
     ph.addEventListener('click', (e) => {
       const b = e.target.closest('[data-help]');
       if (!b) return;
+      // 开发构建才渲染的「缓存目录」入口：打开应用数据目录（其下含 logs / state.json），不是内置页
+      if (b.dataset.help === 'cache') {
+        closePanels();
+        openCacheDir()
+          .then((dir) => toast(`已在资源管理器中打开：${dir}`, 'ok', 3000))
+          .catch((err) => toast(`打开缓存目录失败：${errText(err)}`, 'warn', 4000));
+        return;
+      }
       // 与主题/设置弹层统一：点选项后面板保持打开，可连续切换帮助页
       openHelpPage(b.dataset.help);
     });
@@ -479,20 +549,21 @@ function normalizePathInput(raw) {
 }
 
 /* 输入路径 → 分流打开：
-   - .md / .markdown → 以所在目录为根加载左树 + 打开文档；路径框最终显示目录（不含文档名）
+   - 文档 / 图片（isOpenable）→ 以所在目录为根加载左树 + 打开；路径框最终显示目录（不含文件名）
    - 其它路径 → 用 fileStat 区分：文件 = 不支持提示；not_a_file = 目录直接打开；
                其它错误（不存在等）= 交给 openFolder 走它既有的错误提示 */
 async function commitRootPath(input) {
   const path = normalizePathInput(input.value);
   if (!path || samePath(path, state.session.root)) return;
-  if (/\.(md|markdown)$/i.test(path)) {
+  if (isOpenable(path)) {
     await openFileWithRoot(path);
     return;
   }
   try {
     await fileStat(path);
-    // 确实是个文件，但不是 md：明确提示不支持
-    toast('仅支持文件夹或 Markdown 文档（.md / .markdown），不支持该文件类型', 'warn');
+    // 确实是个文件，但不在可打开范围里：办公文档走专用引导，其余明确提示不支持
+    if (isOffice(path)) await officeDialog(path);
+    else toast('不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频', 'warn');
     return;
   } catch (e) {
     if (errKind(e) !== 'not_a_file') {
@@ -544,8 +615,17 @@ function initRootPathInput() {
     });
   }
   // 失焦统一以真实 root 为准：成功则显示新路径（目录），失败 / 取消则还原
-  // 显示用原生写法（反斜杠），内部仍以正斜杠为准，回车提交时再统一
-  input.addEventListener('blur', () => { input.value = toDisplayPath(state.session.root); });
+  // 显示用原生写法（反斜杠），内部仍以正斜杠为准，回车提交时再统一。
+  // 但**切到别的软件**（窗口失焦）时不能还原：用户可能先粘好目录、再去别处复制
+  // 文件名回来接着粘——这里用 setTimeout 把判断推到焦点状态落定之后，窗口仍在前台
+  // 才还原；窗口已失焦就保留输入内容。Esc / 提交后的 blur 在前台，照常还原。
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (!document.hasFocus()) return;
+      if (document.activeElement === input) return;
+      input.value = toDisplayPath(state.session.root);
+    }, 0);
+  });
 }
 
 function initTopbar() {
@@ -556,7 +636,9 @@ function initTopbar() {
   const bFile = $('#btn-file');
   if (bFile) bFile.addEventListener('click', chooseFile);
   const bSearch = $('#btn-search');
-  if (bSearch) bSearch.addEventListener('click', () => { if (state.session.active) openSearch(); });
+  if (bSearch) bSearch.addEventListener('click', () => {
+    if (state.session.active && isTextTab(state.session.active)) openSearch();
+  });
   const bRefresh = $('#btn-refresh');
   if (bRefresh) bRefresh.addEventListener('click', () => { refreshActive(true, true).catch(swallow('refresh', '按钮刷新文档异常：')); });
   const bRefreshTree = $('#btn-refresh-tree');
@@ -607,7 +689,7 @@ function initLinks() {
       scrollToAnchor(safeDecode(href.slice(1)));
       return;
     }
-    if (/\.(md|markdown)(\#.*)?$/i.test(href)) {
+    if (isMarkdownHref(href)) {
       // 文档间链接：应用内跳转（PRD 4.5）
       const [rel, anchor] = href.split('#');
       const cur = state.session.active;
@@ -624,31 +706,19 @@ function initLinks() {
       });
       return;
     }
+    if (isMediaHref(href)) {
+      // 本地音视频链接：在媒体标签里打开。不再要求命中目录树——视频常在子目录里，
+      // 文件不存在时由 openTab 的 fileStat 报错。
+      const rel = href.split('#')[0];
+      const cur = state.session.active;
+      if (!cur) return;
+      openTab(resolveLocalPath(cur, rel)).catch((e) => toast('无法打开音视频：' + errText(e), 'warn'));
+      return;
+    }
     toast('已拦截链接：' + href, 'warn');
   };
   doc.addEventListener('click', handler);
   doc.addEventListener('auxclick', handler);
-
-  /**
-   * 反馈页右下角的「打开日志目录」入口：日志只在排障时用，不放常用设置面板。
-   * 按钮随内置页 Markdown 一起渲染进 #doc，这里只挂一次委托，重渲染不丢。
-   */
-  const onLogDir = (e) => {
-    if (!e.target.closest('[data-act="open-log-dir"]')) return;
-    openLogDir()
-      .then((dir) => toast('已在资源管理器中打开：' + dir, 'ok'))
-      .catch((err) => toast('无法打开日志目录：' + errText(err), 'warn'));
-  };
-  doc.addEventListener('click', onLogDir);
-
-  /** 关于页底部的文字入口：用默认浏览器打开随包免责声明。 */
-  const onLegalDoc = (e) => {
-    const el = e.target.closest('[data-act="open-legal-doc"]');
-    if (!el) return;
-    openLegalDoc(el.dataset.doc || 'disclaimer')
-      .catch((err) => toast('无法打开免责声明：' + errText(err), 'warn'));
-  };
-  doc.addEventListener('click', onLegalDoc);
 
   // 表单提交 = 整页导航，会把标签与会话一起丢掉（WebView2 里表现为阅读区变空白）。
   // 远程 action 已在 netguard 摘掉，这里是本地 action 与 JS 触发的提交的兜底。
@@ -684,7 +754,8 @@ function initShortcuts() {
     else if (ctrl && k === 'b') { e.preventDefault(); setCollapsed(!state.settings.treeCollapsed); }
     else if (ctrl && k === 'f') {
       e.preventDefault();
-      if (state.session.active) {
+      // 图片 / 音视频标签没有可搜文本：与置灰的搜索按钮保持一致，不开搜索栏
+      if (state.session.active && isTextTab(state.session.active)) {
         // 取内容区选中文字预填：必须在 openSearch 之前读，focus 输入框会清掉文档选区。
         // 仅认 #doc 内、非空、单行且不过长的选区，避免筛选框/搜索框的选中被误带入。
         let query = '';
@@ -700,7 +771,11 @@ function initShortcuts() {
     }
     else if (ctrl && e.key === '\\') {
       e.preventDefault();
-      if (state.session.active) setOutline(!state.settings.outline);
+      // 图片 / 音视频 / 代码标签下不响应：setOutline 会写盘改掉长期偏好，而这些标签的大纲栏是强制收起的，
+      // 用户按了看不到任何变化——静默改偏好比不响应更糟。
+      if (state.session.active && isTextTab(state.session.active) && !isCode(state.session.active)) {
+        setOutline(!state.settings.outline);
+      }
     }
     else if (ctrl && k === 'w') {
       e.preventDefault();
@@ -731,6 +806,8 @@ async function boot() {
   // 日志兜底要先装上：后面任何一步抛错都能落盘
   initLog();
   log.info('app', '前端启动 ua=' + navigator.userAgent);
+  // 提前问一次开发态标志（帮助浮层「缓存目录」入口用），别等首次点开帮助才去问
+  initDevMode();
 
   initTheme();
   await loadState();
@@ -751,7 +828,12 @@ async function boot() {
     highlightActive();
     renderStat();
     syncRootClear();   // 标签开关/切换会改变「是否有文档」，同步 X 显隐
-    syncRefreshBtn();  // 同上：无文档 / 内置页时刷新图标置灰禁用
+    syncRefreshBtn();  // 同上：无文档时刷新图标置灰禁用（内置页可刷新）
+    // 设置面板开着时切标签：可用项会变（图片 / 代码标签下多项置灰），必须重渲染。
+    // 不重渲染的话面板停在上一类标签的状态，用户能点到本该置灰的项——点了没反应，
+    // 却已经把长期偏好写盘改掉了（比「点了没反应」更糟）。
+    const ps = $('#panel-settings');
+    if (ps && !ps.hidden && !ps.classList.contains('is-hiding')) renderSettingsPanel();
   };
   // 切标签时把左树 + 顶栏路径切到该标签所属目录；loadFolder 内部会 renderTree，两者一起更新
   hooks.onRootChange = (root) => loadFolder(root);

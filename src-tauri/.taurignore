@@ -1,0 +1,4 @@
+# tauri dev 的增量监听会盯着 src-tauri 整个目录，任何文件变动都会触发重编译 + 重启应用。
+# 帮助文档是随包资源（src-tauri/resources/help/），开发态由 help_dir 直接读源码目录，
+# 改 md 只需要在应用里重新打开帮助页即可生效，不需要重启，故排除出监听。
+resources/help/

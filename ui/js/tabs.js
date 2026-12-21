@@ -1,12 +1,15 @@
 // 标签页管理（PRD 4.4 / DEV 7.10）。上限 20 个，超出弹提示，不静默丢弃、不自动替换。
 
 import { state, saveState, hooks, isBuiltin, pushRecent, TAB_LIMIT, clearNetAllowed } from './state.js';
-import { readText, fileStat, errText, errKind, scanDir } from './ipc.js';
+import { readText, fileStat, errText, errKind, scanDir, encodingNote } from './ipc.js';
 import { watch, unwatch } from './watch.js';
-import { renderInto, captureDetails, applyDetails } from './render.js';
+import { renderInto, renderCodeInto, captureDetails, applyDetails } from './render.js';
+import { renderImageView, destroyImageView } from './imageview.js';
+import { renderMediaView, destroyMediaView } from './mediaview.js';
+import { isImage, isMedia, isCode, isTextTab, imageDirKey, mediaDirKey } from './filetypes.js';
 import { updateNetBar } from './netguard.js';
-import { renderOutline } from './outline.js';
-import { HELP_PAGES, helpContent } from './help.js';
+import { renderOutline, clearOutline, applyOutline } from './outline.js';
+import { HELP_PAGES, loadHelpDoc } from './help.js';
 import { closeSearch, syncSearchBtn } from './search.js';
 import { swallow, log } from './log.js';
 import {
@@ -22,6 +25,23 @@ import {
 export { TAB_LIMIT };   // 上限值定义在 state.js（加载存档时要校验），这里只再导出
 const BIG_FILE = 3 * 1024 * 1024;   // ≥3MB 打开前确认（DEV 8）
 const HARD_MAX = 8 * 1024 * 1024;   // >8MB 直接拒绝打开：不是轻瞄的目标场景（AI 输出 / skill 文档）
+/** 图片单独的上限，与后端 `MAX_IMAGE` 一致（20MB）。图片不解析 DOM、不建几万节点，
+ *  内存成本与文本完全不同，套文本门槛只会让 5MB 的截图也要点一次确认。 */
+const IMAGE_MAX = 20 * 1024 * 1024;
+/** 音视频单独的上限，与后端 `MAX_MEDIA` 一致（200MB）。 */
+const MEDIA_MAX = 200 * 1024 * 1024;
+/** 同时打开的媒体标签上限。非活动媒体标签不保留播放器元素（切走即销毁），
+ *  所以这**不是性能闸门**，只是防止误操作开一堆标签的兜底；真正占用解码器的只有当前标签。 */
+const MEDIA_TAB_MAX = 5;
+
+/** 媒体超出 200MB：只弹提示，不提供「仍要打开」。 */
+async function rejectHugeMedia(size) {
+  await confirmDialog(
+    `该媒体文件约 ${fmtSize(size)}，超出轻瞄的处理范围（200 MB）。`,
+    { okText: '知道了', subText: '大文件请用专业播放器打开。' }
+  );
+  return false;
+}
 
 /**
  * 本次运行里已经确认过「知道它大、仍然打开」的路径。
@@ -38,8 +58,8 @@ const bigConfirmed = new Set();
  */
 function bigDocMessage(size, hasOther) {
   const text = `该文件约 ${fmtSize(size)} —— 文件较大，打开较慢。`;
-  let sub = '按实测，这类文档打开后常驻约 1–2 GB 内存、渲染瞬间更高，可能偏慢或界面重载。';
-  if (hasOther) sub += ' 且当前已开着另一份大文档，再开一份内存可能会较为卡顿。';
+  let sub = '按实测，这类文件打开后常驻约 1–2 GB 内存、渲染瞬间更高，可能偏慢或界面重载。';
+  if (hasOther) sub += ' 且当前已开着另一份大文件，再开一份内存可能会较为卡顿。';
   return { text, sub };
 }
 
@@ -49,7 +69,7 @@ async function rejectHugeFile(size) {
     `该文件约 ${fmtSize(size)}，超出轻瞄的处理范围（8 MB）。`,
     {
       okText: '知道了',
-      subText: '轻瞄是一个轻量阅读器，主要为AI Agent的各类md文档而诞生，大文件请用 VS Code、Typora 等专业工具打开。',
+      subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。',
     }
   );
   return false;
@@ -57,8 +77,9 @@ async function rejectHugeFile(size) {
 
 /** 除 path 之外，标签栏里是否还开着别的 ≥3MB 文档（按已读到的 stat 判断）。 */
 function otherBigOpen(path) {
+  // 只算文本标签：图片与媒体的 stat.size 同样可能 ≥3MB，但它们不是「另一份大文档」
   return state.session.tabs.some(
-    (t) => !isBuiltin(t.path) && !samePath(t.path, path) && (t.stat?.size || 0) >= BIG_FILE
+    (t) => !isBuiltin(t.path) && isTextTab(t.path) && !samePath(t.path, path) && (t.stat?.size || 0) >= BIG_FILE
   );
 }
 
@@ -101,6 +122,134 @@ function trimTextCache() {
 
 export function findTab(path) {
   return state.session.tabs.find((t) => samePath(t.path, path)) || null;
+}
+
+/* ── 图片标签：同目录一个标签 + 同目录翻页 ───────────────────
+ *
+ * 规则：**每个目录只留一个图片标签**。同目录的图片共用一个标签（翻页时原地换路径），
+ * 不同目录各开一个——多目录可以并存，而翻页永远只改本目录那个标签。
+ *
+ * 为什么不是「一张图一个标签」：翻页时若下一张已在别的标签开着，就会跳标签、
+ * 标签栏焦点乱跳；翻页的直觉是「换一张看」，不是「越开越多」。
+ * 为什么不是「全局一个图片标签」：那样多目录的图片无法并存。
+ */
+
+/**
+ * 同目录下的图片序列（按文件名排序，与左树 flatten 的排序口径一致）。
+ *
+ * 序列取自 `state.entries`，因此**图片不在当前扫描根下时返回空数组**——
+ * 拖进来的、文件选择框选的文件都可能如此。这种情况下翻页不可用，箭头置灰，
+ * 而不是去猜一个不存在的序列。
+ *
+ * @returns {{ list: string[], index: number }} index 为 -1 表示当前图不在序列里
+ */
+export function imageSiblings(path) {
+  const key = imageDirKey(path);
+  const list = state.entries
+    .filter((e) => isImage(e.path) && imageDirKey(e.path) === key)
+    .map((e) => e.path)
+    .sort((a, b) => baseName(a).localeCompare(baseName(b), 'zh-CN'));
+  const index = list.findIndex((p) => samePath(p, path));
+  return { list, index };
+}
+
+/**
+ * 原地把图片标签换到同目录的另一张图。
+ *
+ * 图片没有文本缓存、没有阅读位置，所以比 adoptRenamedTab 简单得多：
+ * 只需换路径与标题、换监听、让左树高亮跟过去。
+ *
+ * @returns {Promise<boolean | 'rejected'>} true 换路径成功；'rejected' 超 20MB 且提示已弹过（调用方直接收手，不再走新建流程）；false 读不到（调用方退回新建流程）
+ */
+async function retargetImageTab(tab, nextPath) {
+  let stat;
+  try {
+    stat = await fileStat(nextPath);
+  } catch (e) {
+    toast('无法读取文件：' + errText(e), 'warn');
+    return false;
+  }
+  if (stat.size > IMAGE_MAX) {
+    await confirmDialog(
+      `该图片约 ${fmtSize(stat.size)}，超出轻瞄的处理范围（20 MB）。`,
+      { okText: '知道了', subText: '大图请用系统看图工具或专业软件打开。' }
+    );
+    return 'rejected';
+  }
+
+  const oldPath = tab.path;
+  tab.path = nextPath;
+  tab.title = baseName(nextPath);
+  tab.stat = { size: stat.size, mtime: stat.mtime };
+  tab.missing = false;
+  tab.text = null;
+
+  // 监听跟着路径走：图片同样会被人从外部替换 / 删除，翻页后要能自动刷新
+  unwatch(oldPath).catch(swallow('watch', '翻页后注销旧监听异常：'));
+  watch(nextPath).catch(swallow('watch', '翻页后注册新监听异常：'));
+
+  // 必须走 activateTab：它才会把 session.active 换成新路径并重建查看器。
+  // 只改 tab.path 的话 active 仍指着旧图——界面没变，下一次 stepImage 又从旧图算起，
+  // 表现为「按翻页没反应」。
+  await activateTab(nextPath);
+  return true;
+}
+
+/* ── 音视频标签：同目录一个标签，不翻页 ────────────────────
+ *
+ * 规则与图片的目录复用一致（同目录原地换路径、不同目录各开各的），但不做翻页序列——
+ * 看视频 / 听音频换下一个没有「下一张」这种自然顺序，翻页无意义。
+ * 另外全局最多 MEDIA_TAB_MAX 个媒体标签（见 openTab）。
+ */
+
+/**
+ * 原地把媒体标签换到同目录的另一份音视频。
+ * @returns {Promise<boolean | 'rejected'>} true 换路径成功；'rejected' 超 200MB 且提示已弹过（调用方直接收手，不再走新建流程）；false 读不到（调用方退回新建流程）
+ */
+async function retargetMediaTab(tab, nextPath) {
+  let stat;
+  try {
+    stat = await fileStat(nextPath);
+  } catch (e) {
+    toast('无法读取文件：' + errText(e), 'warn');
+    return false;
+  }
+  if (stat.size > MEDIA_MAX) {
+    await rejectHugeMedia(stat.size);
+    return 'rejected';
+  }
+
+  const oldPath = tab.path;
+  tab.path = nextPath;
+  tab.title = baseName(nextPath);
+  tab.stat = { size: stat.size, mtime: stat.mtime };
+  tab.missing = false;
+  tab.text = null;
+
+  unwatch(oldPath).catch(swallow('watch', '切换媒体后注销旧监听异常：'));
+  watch(nextPath).catch(swallow('watch', '切换媒体后注册新监听异常：'));
+  await activateTab(nextPath);
+  return true;
+}
+
+/**
+ * 从当前活动图片翻到同目录的上一张 / 下一张。
+ *
+ * 每次都从 `state.session.active` 现算，不缓存「当前路径」——翻页会重建查看器，
+ * 缓存下来的值在跳转后就是错的。
+ *
+ * @param {number} delta -1 上一张，+1 下一张
+ * @returns {Promise<boolean>} false 表示到头或无序列（调用方无需处理，箭头本就置灰）
+ */
+export async function stepImage(delta) {
+  const active = state.session.active;
+  if (!active || !isImage(active)) return false;
+  const { list, index } = imageSiblings(active);
+  if (index < 0) return false;
+  const next = list[index + delta];
+  if (!next) return false;   // 到头不循环：绕回会让人以为漏看了中间某张
+  await openTab(next);       // 走 openTab：同目录只有一个图片标签，必然命中复用分支
+  return true;
 }
 
 /** 标签重名时用来区分的上一级目录名；取不到就返回空串。 */
@@ -186,8 +335,22 @@ function scrollTabsByOne(dir) {
   bar.scrollBy({ left: dir * step, behavior: 'smooth' });
 }
 
-/**
- * 渲染一份文档并做通用后处理。切标签（showTab）与刷新（refreshActive）共用。
+/** 纯文本 / 代码 / 配置视图顶部的文件名标题条（#code-title）：Markdown 调用时传 null 收起。 */
+function setCodeTitle(tab) {
+  const el = $('#code-title');
+  if (!el) return;
+  if (!tab) {
+    el.hidden = true;
+    el.textContent = '';
+    el.removeAttribute('title');
+    return;
+  }
+  el.textContent = baseName(tab.path);
+  el.title = tab.path;
+  el.hidden = false;
+}
+
+/** 渲染一份文档并做通用后处理。切标签（showTab）与刷新（refreshActive）共用。
  *
  * 只收「两边逐字相同」的骨架：渲染 → 被顶掉就收手 → 回填折叠块 → 网络计数 → 网络条 → 大纲。
  * 位置处理不在这里：切标签要 noteRendered + restoreFor（还原到上次位置），
@@ -196,15 +359,129 @@ function scrollTabsByOne(dir) {
  * @returns {Promise<boolean>} false 表示被后来的一次渲染顶掉，调用方应立即收手
  */
 export async function renderDoc(doc, tab, details) {
-  const { counts, headings, aborted } = await renderInto(doc, tab.path, tab.text || '');
+  // 代码 / 配置 / 纯文本走独立分支：整篇一个代码块，不进 markdown 管线。
+  // 两者返回同形（counts / headings / aborted），这里统一接住。
+  const code = isCode(tab.path);
+  // 只有纯文本 / 代码 / 配置显示顶部文件名标题条；Markdown 不动（它有自己的正文标题）
+  setCodeTitle(code ? tab : null);
+  // 标题条已自带顶部留白，代码视图正文收紧顶距（避免标题与代码之间隔太大）
+  doc.classList.toggle('has-code-title', code);
+  const { counts, headings, aborted } = code
+    ? renderCodeInto(doc, tab.path, tab.text || '')
+    : await renderInto(doc, tab.basePath || tab.path, tab.text || '');
   // 渲染途中被切标签顶掉：新渲染会接管 #doc 与大纲，这里立即收手，
   // 否则旧文档的大纲/滚动位置会盖在新文档上
   if (aborted) return false;
   applyDetails(doc, details);
+  if (code) {
+    // 代码文件没有标题层级、也没有远程资源：侧栏收起、按钮置灰、网络条清零。
+    // 不调 renderOutline([])：那会写出「本文档没有标题」，而侧栏此时是收起的；
+    // 且代码文件本来就没有「标题」这个概念。
+    clearOutline();
+    applyOutline();
+    state.netCounts = null;
+    state.netDismissed = false;
+    updateNetBar();
+    return true;
+  }
   state.netCounts = counts;
   state.netDismissed = false;
   updateNetBar();
   renderOutline(headings);
+  return true;
+}
+
+/**
+ * 图片标签的渲染分支：把正文区换成查看器。
+ *
+ * 与文档分支并列而不是塞进 renderDoc：markdown 管线（解析 / 净化 / 分块 / 公式图表 / 大纲 /
+ * 网络计数）对图片全部无意义，而图片必须**收起** #doc、换用 #imgview。
+ * 两条路径各管各的容器，互不污染。
+ *
+ * @returns {Promise<boolean>} false 表示被后来的渲染顶掉
+ */
+export async function renderImageTab(tab) {
+  const doc = $('#doc');
+  const scroller = $('#scroller');
+  const box = $('#imgview');
+  const empty = $('#empty');
+  const backTop = $('#back-top');
+  if (!box) return false;
+  // 查看器要占满正文区：整个滚动容器让位（不只是 #doc）——
+  // 留着 #scroller 会让查看器被滚动条挤掉一截，宽度也对不上。
+  if (scroller) scroller.hidden = true;
+  if (backTop) backTop.classList.remove('is-visible');
+  if (doc) {
+    doc.hidden = true;
+    doc.innerHTML = '';
+    doc.classList.remove('large-doc');
+    delete doc.dataset.ppc;
+    delete doc.dataset.ppcKey;
+    delete doc.dataset.chars;
+  }
+  if (empty) empty.hidden = true;
+  // 翻页序列每次现算：entries 会随换根 / 重扫变化，缓存下来的序列会指向旧目录
+  const { list, index } = imageSiblings(tab.path);
+  const ok = await renderImageView(tab.path, tab.stat, {
+    index,
+    total: list.length,
+    onStep: (delta) => { stepImage(delta).catch(swallow('imageview', '翻页异常：')); },
+  });
+  if (!ok) return false;
+  // 图片没有标题、网络资源、阅读位置：三项都要显式清掉，
+  // 否则上一份文档的大纲 / 网络条 / 滚动位置会残留在图片标签上。
+  clearOutline();
+  const obox = $('#outline');
+  if (obox) obox.innerHTML = '';
+  // 侧栏收起 + 按钮置灰都交给 applyOutline：它按「活动标签是不是图片」统一判定，
+  // 这里不再手动置灰——两处各写一遍必然分叉（改了一处忘了另一处）。
+  applyOutline();
+  state.netCounts = null;
+  state.netDismissed = false;
+  updateNetBar();
+  box.hidden = false;
+  return true;
+}
+
+/**
+ * 音视频标签的渲染分支：把正文区换成播放器。
+ *
+ * 与 renderImageTab 同构：收起 #scroller / #doc / #imgview，显示 #mediaview，
+ * 清掉大纲与网络计数（媒体没有标题、也没有远程资源统计）。
+ *
+ * @returns {Promise<boolean>} false 表示被后来的渲染顶掉
+ */
+export async function renderMediaTab(tab) {
+  const doc = $('#doc');
+  const scroller = $('#scroller');
+  const box = $('#mediaview');
+  const empty = $('#empty');
+  const backTop = $('#back-top');
+  if (!box) return false;
+  destroyImageView();
+  const iv = $('#imgview');
+  if (iv) iv.hidden = true;
+  if (scroller) scroller.hidden = true;
+  if (backTop) backTop.classList.remove('is-visible');
+  if (doc) {
+    doc.hidden = true;
+    doc.innerHTML = '';
+    doc.classList.remove('large-doc');
+    delete doc.dataset.ppc;
+    delete doc.dataset.ppcKey;
+    delete doc.dataset.chars;
+  }
+  if (empty) empty.hidden = true;
+  const ok = await renderMediaView(tab.path, tab.stat);
+  if (!ok) return false;
+  clearOutline();
+  const obox = $('#outline');
+  if (obox) obox.innerHTML = '';
+  applyOutline();
+  state.netCounts = null;
+  state.netDismissed = false;
+  updateNetBar();
+  box.hidden = false;
   return true;
 }
 
@@ -215,6 +492,38 @@ export async function showTab(tab) {
   if (!doc) return;
   tab.touched = ++touchSeq;   // 缓存淘汰按这个时间戳排，活跃标签永不被淘汰
 
+  // 音视频标签：同样不碰 readText / markdown 渲染，挂原生播放器
+  if (isMedia(tab.path)) {
+    closeSearch();
+    if (!await renderMediaTab(tab)) return;
+    // 媒体无阅读位置：不调 noteRendered / restoreFor（归属校验同图片）
+    renderTabs();
+    return;
+  }
+
+  // 图片标签：整条链路都不碰 readText / markdown 渲染，交给查看器分支
+  if (isImage(tab.path)) {
+    destroyMediaView();
+    closeSearch();
+    // 图片没有折叠块可存；但上一份文档的 DOM 还在，趁它没被清掉先存好
+    if (samePath(getRenderedPath(), tab.path)) {
+      tab.detailsState = captureDetails(doc);
+    }
+    if (!await renderImageTab(tab)) return;
+    // 图片无阅读位置：不调 noteRendered / restoreFor。
+    // 归属标记留在旧文档上，recordNow 的归属校验会自然拒绝对图片记位置。
+    renderTabs();
+    return;
+  }
+
+  // 切到文档标签：两个查看器都必须让位并释放（否则 resize 监听一直挂着、视频还会继续出声）
+  destroyImageView();
+  destroyMediaView();
+  const box = $('#imgview');
+  if (box) box.hidden = true;
+  const scroller = $('#scroller');
+  if (scroller) scroller.hidden = false;
+
   // 重渲染会重建整篇 DOM，用户点开的折叠块会全部合上。趁旧 DOM 还在，把开合状态存进标签，
   // 渲染完再回填（README 里的长文档几乎都有 <details>，这个丢失很显眼）。
   if (samePath(getRenderedPath(), tab.path)) {
@@ -222,13 +531,17 @@ export async function showTab(tab) {
   }
 
   if (isBuiltin(tab.path)) {
-    // 内置页：内容来自代码，不读文件、不设 stat（避免刷新链路误判为文件）
-    tab.text = helpContent(tab.path);
+    // 内置页：正文是随包 md（help_dir 下的真实文件），每次激活都重读，改完 md 切回即可见；
+    // 不设 stat、不走文件监听（避免刷新链路误判为普通文件）。basePath 供相对图片路径解析。
+    const h = await loadHelpDoc(tab.path);
+    tab.text = h.text;
+    tab.basePath = h.base;
     tab.missing = false;
   } else if (!tab.text) {
     try {
       const p = await readText(tab.path);
-      if (p.encoding === 'gbk') toast('该文件不是 UTF-8，已按 GBK 编码读取');
+      const note = encodingNote(p.encoding);
+      if (note) toast(note);
       tab.text = p.text;
       tab.stat = { size: p.size, mtime: p.mtime };
       tab.missing = false;
@@ -372,14 +685,31 @@ export async function activateTab(path, followRoot = true) {
         size = 0;   // 读不到交给 showTab 的缺文件 / 改名流程处理，这里不拦
       }
     }
-    if (size > HARD_MAX) {
-      await rejectHugeFile(size);
-      return;
-    }
-    if (size >= BIG_FILE && !bigConfirmed.has(tab.path)) {
-      if (!(await confirmBigFile(tab.path, size))) {
-        toast('已取消打开这份大文档，点击标签可重新确认', 'warn');
+    if (isImage(tab.path)) {
+      // 图片只受 20MB 上限约束，不套文本的 3MB 确认 / 8MB 拒绝
+      if (size > IMAGE_MAX) {
+        await confirmDialog(
+          `该图片约 ${fmtSize(size)}，超出轻瞄的处理范围（20 MB）。`,
+          { okText: '知道了', subText: '大图请用系统看图工具或专业软件打开。' }
+        );
         return;
+      }
+    } else if (isMedia(tab.path)) {
+      // 音视频只受 200MB 上限约束，同样不套文本门槛
+      if (size > MEDIA_MAX) {
+        await rejectHugeMedia(size);
+        return;
+      }
+    } else {
+      if (size > HARD_MAX) {
+        await rejectHugeFile(size);
+        return;
+      }
+      if (size >= BIG_FILE && !bigConfirmed.has(tab.path)) {
+        if (!(await confirmBigFile(tab.path, size))) {
+          toast('已取消打开这份大文件，点击标签可重新确认', 'warn');
+          return;
+        }
       }
     }
   }
@@ -418,8 +748,14 @@ export async function activateTab(path, followRoot = true) {
   saveState();
 }
 
-/** 打开文档：已打开则激活已有标签，不占新名额。 */
-export async function openTab(rawPath) {
+/**
+ * 打开文档：已打开则激活已有标签，不占新名额。
+ * @param {string} rawPath 文件路径
+ * @param {string|null} [root] 新标签归属的根目录；省缺取当前 root。
+ *   由 openFileWithRoot 传入目标文件所在目录，这样「先过打开闸门、再加载目录」也能
+ *   让 activateTab 把左树切到正确目录（超限文件被拒时不会提前扫描它所在目录）。
+ */
+export async function openTab(rawPath, root = state.session.root) {
   // 存进标签的路径统一成正斜杠：标签是路径比较的中心，写法一乱全盘失配
   const path = toFwdPath(rawPath);
   const existing = findTab(path);
@@ -427,10 +763,45 @@ export async function openTab(rawPath) {
     await activateTab(path);
     return true;
   }
+
+  // 图片：**每个目录只留一个图片标签**。同目录已有图片标签时原地换路径，不新建——
+  // 这样多目录可以并存，而翻页永远只改本目录那个标签，不会碰到别的目录。
+  if (isImage(path)) {
+    const reuse = state.session.tabs.find(
+      (t) => isImage(t.path) && imageDirKey(t.path) === imageDirKey(path));
+    if (reuse) {
+      const r = await retargetImageTab(reuse, path);
+      if (r === true) return true;
+      // 超限提示已弹过：直接收手。若继续往下走，新建流程会再弹一次同一提示，
+      // 表现为「点一次只关了第一层，要点两次才彻底关闭」。
+      if (r === 'rejected') return false;
+      // 换路径失败（文件读不到等）：退回去走正常新建流程，让它照常报错
+    }
+  }
+
+  // 音视频：每个目录只留一个媒体标签（音频 / 视频共用），同目录已有则原地换路径
+  if (isMedia(path)) {
+    const reuse = state.session.tabs.find(
+      (t) => isMedia(t.path) && mediaDirKey(t.path) === mediaDirKey(path));
+    if (reuse) {
+      const r = await retargetMediaTab(reuse, path);
+      if (r === true) return true;
+      // 超限提示已弹过：直接收手，避免新建流程再弹一次（与图片分支同一原因）
+      if (r === 'rejected') return false;
+      // 换路径失败（文件读不到）：退回正常新建流程让它照常报错
+    }
+    // 全局媒体标签上限（只挡住新建；同目录复用已在上面放行）
+    const mediaCount = state.session.tabs.filter((t) => isMedia(t.path)).length;
+    if (mediaCount >= MEDIA_TAB_MAX) {
+      toast(`最多同时打开 ${MEDIA_TAB_MAX} 个音视频文件，请关闭一个再打开`, 'warn');
+      return false;
+    }
+  }
+
   // 内置页不占文档名额：只统计真实文件标签
   const docCount = state.session.tabs.filter((t) => !isBuiltin(t.path)).length;
   if (docCount >= TAB_LIMIT) {
-    toast('已经打开太多文档了，建议关闭一些再打开新的文档。', 'warn');
+    toast('已经打开太多文件了，请关闭一些再打开新的文件。', 'warn');
     return false;
   }
 
@@ -441,29 +812,52 @@ export async function openTab(rawPath) {
     toast('无法读取文件：' + errText(e), 'warn');
     return false;
   }
-  if (stat.size > HARD_MAX) {
-    return rejectHugeFile(stat.size);
-  }
-  if (stat.size >= BIG_FILE && !bigConfirmed.has(path)) {
-    if (!(await confirmBigFile(path, stat.size))) return false;
+  const image = isImage(path);
+  const media = isMedia(path);
+  // 图片走自己的门槛（20MB，与后端 MAX_IMAGE 一致）；媒体走 200MB；文本门槛对两者都没有意义。
+  if (image) {
+    if (stat.size > IMAGE_MAX) {
+      await confirmDialog(
+        `该图片约 ${fmtSize(stat.size)}，超出轻瞄的处理范围（20 MB）。`,
+        { okText: '知道了', subText: '大图请用系统看图工具或专业软件打开。' }
+      );
+      return false;
+    }
+  } else if (media) {
+    if (stat.size > MEDIA_MAX) {
+      return rejectHugeMedia(stat.size);
+    }
+  } else {
+    if (stat.size > HARD_MAX) {
+      return rejectHugeFile(stat.size);
+    }
+    if (stat.size >= BIG_FILE && !bigConfirmed.has(path)) {
+      if (!(await confirmBigFile(path, stat.size))) return false;
+    }
   }
 
-  let payload;
-  try {
-    payload = await readText(path);
-    if (payload.encoding === 'gbk') toast('该文件不是 UTF-8，已按 GBK 编码读取');
-  } catch (e) {
-    toast('打开失败：' + errText(e), 'warn');
-    return false;
+  // 图片 / 音视频不读文本：readText 会把二进制解成乱码。stat 已经拿到，直接开标签。
+  let payload = null;
+  if (!image && !media) {
+    try {
+      payload = await readText(path);
+      const note = encodingNote(payload.encoding);
+      if (note) toast(note);
+    } catch (e) {
+      toast('打开失败：' + errText(e), 'warn');
+      return false;
+    }
   }
 
   state.session.tabs.push({
     path,
     title: baseName(path),
-    root: state.session.root,
+    root,
     missing: false,
-    text: payload.text,
-    stat: { size: payload.size, mtime: payload.mtime },
+    text: payload ? payload.text : null,
+    stat: payload
+      ? { size: payload.size, mtime: payload.mtime }
+      : { size: stat.size, mtime: stat.mtime },
   });
   watch(path).catch(swallow('watch', '注册文件监听异常：'));   // 第二层刷新：注册文件监听（失败只降级提示）
 
@@ -672,8 +1066,8 @@ function openTabMenu(x, y, path) {
 
 /**
  * 清理存档里已下线的内置页标签（例如旧版的 builtin:feedback）。
- * helpContent 对未知内置页返回空串，恢复出来就是「标签在、正文空白」，
- * 所以必须在启动恢复会话前剔除；普通文档标签与现有三页都不动。
+ * loadHelpDoc 对未知内置页返回空串，恢复出来就是「标签在、正文空白」，
+ * 所以必须在启动恢复会话前剔除；普通文档标签与现有四页都不动。
  */
 export function pruneUnknownBuiltinTabs() {
   const valid = new Set(HELP_PAGES.map((p) => p.path));

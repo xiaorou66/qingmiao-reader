@@ -2,7 +2,8 @@
 // 管线顺序不可调换：marked → DOMPurify → netguard 字符串改写 → 插入 DOM → 后处理 → 位置恢复。
 
 import { marked, DOMPurify, hljs, footnote } from '../vendor/deps.js';
-import { readImage, imageSrc, readMedia, mediaSrc, trimMemory, errText } from './ipc.js';
+import { readImage, imageSrc, readMedia, mediaSrc, fileStat, trimMemory, errText } from './ipc.js';
+import { MEDIA_FALLBACK_MAX, MEDIA_DEFAULT_VOLUME } from './mediaview.js';
 import { rewriteRemote, applyPlaceholders, restoreBlocked, isRemote } from './netguard.js';
 import { renderMath, renderMermaid } from './diagram.js';
 import { splitTopLevel } from './htmlsplit.js';
@@ -11,7 +12,8 @@ import {
 } from './mdprep.js';
 import { log } from './log.js';
 import { state, isNetAllowed } from './state.js';
-import { $, esc, icon, baseName, toast, safeDecode, confirmDialog } from './dom.js';
+import { codeLang } from './filetypes.js';
+import { $, esc, icon, baseName, toast, safeDecode, confirmDialog, fmtSize } from './dom.js';
 
 // 脚注扩展：在模块顶层注册一次即可（ESM 模块只求值一次），语法为 [^1] / [^1]: 内容
 marked.use(footnote());
@@ -28,6 +30,18 @@ const CHUNK_BYTES = 200 * 1024;
 const HL_BUDGET = 1024 * 1024;
 /** 单个代码块超过这个长度就不做语法分析，直接纯文本（highlightAuto 是正则回溯大户） */
 const HL_BLOCK_MAX = 64 * 1024;
+/**
+ * 代码 / 配置文件整篇是**一个**代码块，且语言由扩展名已知（不跑 highlightAuto），
+ * 所以单块阈值可以比 markdown 里的宽松得多——否则 70KB 的 json 就没有颜色了。
+ * 已知语言的 highlight 是线性扫描，512KB 实测在几百毫秒内，不会钉死主线程。
+ */
+const HL_CODE_MAX = 512 * 1024;
+/**
+ * 代码视图逐行建 DOM 的上限。超长行软换行要求「一行一个 div + 行号由伪元素生成」，
+ * 十万行级的文件（实测 huge.py 约 11 万行）逐行建 DOM 会明显拖慢布局与内存，
+ * 所以超过这个行数就退回「整篇一个代码块 + 独立行号列 + 不换行」的旧结构。
+ */
+const CODE_LINES_MAX = 20000;
 
 /* ── 本地路径解析（DEV 7.6） ─────────────────────────────── */
 
@@ -62,7 +76,7 @@ export function resolveLocalPath(docPath, rel) {
 
 /* ── 后处理各步骤 ───────────────────────────────────────── */
 
-function highlightAll(root, budget) {
+function highlightAll(root, budget, blockMax = HL_BLOCK_MAX) {
   for (const code of root.querySelectorAll('pre > code')) {
     const m = /(?:language|lang)-([\w+#-]+)/.exec(code.className || '');
     const lang = m ? m[1] : '';
@@ -70,7 +84,7 @@ function highlightAll(root, budget) {
     const src = code.textContent || '';
     // 预算控制：超大文档里逐块 highlightAuto 会把主线程钉死，超预算就退化成纯文本。
     // 行号与复制按钮照旧，不影响可读性，只是没有配色。
-    const overBudget = !budget || budget.left < src.length || src.length > HL_BLOCK_MAX;
+    const overBudget = !budget || budget.left < src.length || src.length > blockMax;
     let html;
     try {
       if (overBudget) {
@@ -101,35 +115,74 @@ function highlightAll(root, budget) {
     gutter.textContent = nums.join('\n');
     pre.insertBefore(gutter, code);
 
-    // 复制按钮：包一层定位外壳（不随 pre 的横向滚动移动），复制的是高亮前的纯文本 src。
-    // 幂等：重渲染时若已套过外壳就复用，避免重复包裹。
-    let wrap = pre.parentElement;
-    if (!wrap || !wrap.classList.contains('code-wrap')) {
-      wrap = document.createElement('div');
-      wrap.className = 'code-wrap';
-      pre.replaceWith(wrap);
-      wrap.appendChild(pre);
-    }
-    if (!wrap.querySelector(':scope > .code-copy')) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'code-copy';
-      btn.textContent = '复制';
-      let resetTimer = null;
-      btn.addEventListener('click', () => {
-        navigator.clipboard
-          .writeText(src)
-          .then(() => {
-            btn.textContent = '已复制';
-            toast('已复制代码', 'ok');
-            clearTimeout(resetTimer);
-            resetTimer = setTimeout(() => { btn.textContent = '复制'; }, 1200);
-          })
-          .catch(() => toast('复制失败', 'warn'));
-      });
-      wrap.appendChild(btn);
+    wrapWithCopyBtn(pre, src);
+  }
+}
+
+/** 复制按钮：包一层定位外壳（不随 pre 的横向滚动移动），复制的是高亮前的纯文本 src。
+ *  幂等：重渲染时若已套过外壳就复用，避免重复包裹。 */
+function wrapWithCopyBtn(pre, src) {
+  let wrap = pre.parentElement;
+  if (!wrap || !wrap.classList.contains('code-wrap')) {
+    wrap = document.createElement('div');
+    wrap.className = 'code-wrap';
+    pre.replaceWith(wrap);
+    wrap.appendChild(pre);
+  }
+  if (wrap.querySelector(':scope > .code-copy')) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'code-copy';
+  btn.textContent = '复制';
+  let resetTimer = null;
+  btn.addEventListener('click', () => {
+    navigator.clipboard
+      .writeText(src)
+      .then(() => {
+        btn.textContent = '已复制';
+        toast('已复制代码', 'ok');
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => { btn.textContent = '复制'; }, 1200);
+      })
+      .catch(() => toast('复制失败', 'warn'));
+  });
+  wrap.appendChild(btn);
+}
+
+/**
+ * 把高亮后的 HTML 按 \n 拆成逐行片段。跨行的 <span>（多行注释 / 多行字符串）必须在
+ * 行尾闭合、行首重开，否则一个未闭合的标签会把后面所有行染成同一个颜色。
+ * hljs 的输出只含 <span class="...">，正文里的 < 已被转义成 &lt;，
+ * 所以 `<[^>]+>` 只可能匹配到标签本身，不会切到文本里的尖括号。
+ */
+function splitHtmlLines(html) {
+  const lines = [];
+  const open = [];
+  let cur = '';
+  let last = 0;
+  const re = /<[^>]+>|\n/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    cur += html.slice(last, m.index);
+    last = re.lastIndex;
+    const tok = m[0];
+    if (tok === '\n') {
+      lines.push(cur + open.map((t) => `</${t.name}>`).join(''));
+      cur = open.map((t) => t.tok).join('');
+    } else if (tok[1] === '/') {
+      open.pop();
+      cur += tok;
+    } else if (tok.endsWith('/>')) {
+      cur += tok;
+    } else {
+      const nm = /^<([a-zA-Z][\w-]*)/.exec(tok);
+      if (nm) open.push({ name: nm[1], tok });
+      cur += tok;
     }
   }
+  cur += html.slice(last);
+  lines.push(cur + open.map((t) => `</${t.name}>`).join(''));
+  return lines;
 }
 
 function wrapTables(root) {
@@ -331,10 +384,23 @@ function attachMedia(m, abs, seq) {
     // 只降一次：data URL 再失败就直接报错，不能来回切
     if (m.dataset.mediaFallback === '1') return;
     m.dataset.mediaFallback = '1';
-    readMedia(abs).then((url) => { if (seq === renderSeq) setSrc(url); }).catch(fail);
+    // 与媒体标签同一口径（MEDIA_FALLBACK_MAX）：回落要把整份文件读成 base64 塞进 src，
+    // 大文件会带来数百 MB 内存峰值——只对小文件降级，大文件直接报错提示用专业播放器。
+    withSlot(() => fileStat(abs))
+      .then((st) => {
+        if (seq !== renderSeq) return null;
+        if (st.size > MEDIA_FALLBACK_MAX) {
+          throw new Error(`文件约 ${fmtSize(st.size)}，超过 ${fmtSize(MEDIA_FALLBACK_MAX)} 不走降级读取，请用专业播放器打开`);
+        }
+        return withSlot(() => readMedia(abs));
+      })
+      .then((url) => { if (url && seq === renderSeq) setSrc(url); })
+      .catch(fail);
   };
   // error 不冒泡，必须挂在元素本身；<source> 的失败由父级 <video> 报
   const host = m.tagName === 'SOURCE' ? m.parentElement || m : m;
+  // 默认音量 30%（与媒体标签同口径）：防止源文件本身很响、一播放就吓人
+  host.volume = MEDIA_DEFAULT_VOLUME;
   host.addEventListener('error', fallback, { once: true });
   mediaSrc(abs)
     .then((url) => {
@@ -440,14 +506,14 @@ export async function renderInto(el, docPath, text) {
         '<div class="block-note">' +
         '<div class="bn-title">这份文档无法完整展示</div>' +
         '<p>整篇是一个超大内容块（例如一张大表格或一个超长代码块），无法完整分块渲染。</p>' +
-        '<p class="bn-sub">轻瞄是一个轻量阅读器，主要为AI Agent的各类md文档而诞生，大文件请用 VS Code、Typora 等专业工具打开。</p>' +
+        '<p class="bn-sub">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。</p>' +
         '</div>';
       log.info('render', `大文档单块无法分块 HTML=${rawHtml.length} 单块=${giant.length} 已拒绝渲染`);
       await confirmDialog(
         '这份文档是单个超大内容块（整篇一张大表格或一个代码块），无法完整分块渲染。',
         {
           okText: '知道了',
-          subText: '轻瞄是一个轻量阅读器，主要为AI Agent的各类md文档而诞生，大文件请用 VS Code、Typora 等专业工具打开。',
+          subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。',
         }
       );
       return { counts, headings: [], aborted: seq !== renderSeq, blocked: true };
@@ -627,4 +693,80 @@ export async function renderInto(el, docPath, text) {
   }
 
   return { counts, headings: ctx.headings, aborted: false };
+}
+
+/**
+ * 把代码 / 配置 / 纯文本整篇渲染进 el（第 4 步）。
+ *
+ * 与 `renderInto` **并列**而不是塞进去：markdown 管线会把 `<`、`#`、表格标记当语法解析，
+ * 代码文件过一遍就被改坏（标签被吃掉、`#` 变标题、`|` 变表格）。
+ * 这里只做三件事：整篇包成一个 `<pre><code class="language-x">`、交给 `highlightAll`
+ * （高亮 + 行号 + 复制按钮 + 预算）、其余 markdown 后处理全部不做
+ * （净化 / 网络改写 / 标题 id / 公式图表 / 分块对代码都没有意义）。
+ *
+ * 安全性比 markdown 管线更简单：`textContent` 天然转义，**不需要 DOMPurify**，
+ * 也没有任何远程资源或 HTML 注入面——轻瞄只显示代码，从不执行。
+ *
+ * @returns {{ counts: null, headings: [], aborted: boolean }} 与 renderInto 同形，
+ *   方便 tabs.js 用同一套分流；counts 恒为 null（代码文件没有远程资源可统计）。
+ */
+export function renderCodeInto(el, path, text) {
+  const seq = ++renderSeq;
+  const lang = codeLang(path) || 'plaintext';
+  // 代码视图不参与 markdown 的分块与密度估算：整篇只有一个 <pre>，
+  // 留着上一份文档的 large-doc 与估算值会让占位高度和滚动条算错。
+  el.classList.remove('large-doc');
+  delete el.dataset.ppc;
+  delete el.dataset.ppcKey;
+  delete el.dataset.chars;
+  el.innerHTML = '';
+
+  const view = document.createElement('div');
+  // 纯文本视图额外带 is-plain：字体跟随正文字体选择（CSS 见 #doc .code-view.is-plain code）
+  view.className = 'code-view' + (lang === 'plaintext' ? ' is-plain' : '');
+  const pre = document.createElement('pre');
+  const code = document.createElement('code');
+  code.className = 'language-' + lang;
+  // CRLF 归一：Windows 上的文件读出来带 \r，在 <pre> 里会占位，
+  // 与按 \n 计数的行号错位。tab 不动（缩进靠它）。
+  const src = String(text || '').replace(/\r\n?/g, '\n');
+  pre.appendChild(code);
+  view.appendChild(pre);
+  el.appendChild(view);
+
+  const lineCount = src.split('\n').length;
+  if (lineCount > CODE_LINES_MAX) {
+    // 十万行级：逐行建 DOM 会拖慢布局，退回整篇一个代码块 + 独立行号列（不换行，横向滚动）
+    code.textContent = src;
+    highlightAll(view, { left: HL_BUDGET }, HL_CODE_MAX);
+    return { counts: null, headings: [], aborted: seq !== renderSeq };
+  }
+
+  // 高亮口径与 highlightAll 一致：超过 512KB 退化为纯文本（不把主线程钉死）
+  let html;
+  try {
+    if (src.length > HL_CODE_MAX) {
+      html = esc(src);
+    } else if (lang && hljs.getLanguage(lang)) {
+      html = hljs.highlight(src, { language: lang, ignoreIllegals: true }).value;
+    } else {
+      html = hljs.highlightAuto(src).value;
+    }
+  } catch {
+    html = esc(src);
+  }
+
+  // 逐行 DOM + 软换行：超长行折行显示而不是被截断（横向滚动条在长文件里远在文末，等于没有）。
+  // 行号交给每行 ::before 的计数器（CSS 在 .code-line 上 counter-increment），
+  // 这样折行后行号仍与源行首对齐——整篇共用一个 .code-gutter 列时做不到。
+  const lines = splitHtmlLines(html);
+  code.innerHTML = lines
+    .map((h) => `<div class="code-line"><span class="code-text">${h}</span></div>`)
+    .join('');
+  code.classList.add('hljs');
+  // 行号列宽按总行数的位数写死，保证所有行的行号列等宽、右对齐后不跳动
+  pre.classList.add('is-lined');
+  pre.style.setProperty('--ln-w', `${String(lines.length).length}ch`);
+  wrapWithCopyBtn(pre, src);
+  return { counts: null, headings: [], aborted: seq !== renderSeq };
 }

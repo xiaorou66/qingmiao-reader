@@ -4,6 +4,7 @@
 
 import { readState, writeState, errKind } from './ipc.js';
 import { log, errMsg } from './log.js';
+import { isOpenable } from './filetypes.js';
 import { toast, toFwdPath, samePath, pathKey } from './dom.js';
 import { DEFAULT_DOC_FONT, fontStack, isDocFont } from './fonts.js';
 
@@ -277,11 +278,11 @@ export async function loadState() {
       state.session.active = state.session.tabs.length ? state.session.tabs[0].path : null;
     }
     // v0.1.6 起「最近打开」从目录改为单个 .md 文件；旧存档里的目录项带 docCount，
-    // 加载时丢弃，避免把目录当成文档去打开。
+    // 加载时丢弃，避免把目录当成文档去打开。图片同样算「打开过的文件」，用 isOpenable 判定。
     state.recent = Array.isArray(raw.recent)
       ? raw.recent
           .filter((r) => r && typeof r.path === 'string' && r.docCount === undefined &&
-                     /\.(md|markdown)$/i.test(r.path))
+                     isOpenable(r.path))
           .slice(0, RECENT_MAX)
       : [];
     // 收藏文件夹：逐项校验（空值 / 非字符串丢弃）、正斜杠归一、按 samePath 去重、截断到上限。

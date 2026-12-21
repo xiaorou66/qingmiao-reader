@@ -34,6 +34,7 @@
 :root,
 [data-theme="light"] {
   --bg: #FFFFFF;
+  --media-bg: #E6E8EB;       /* 音视频查看器底色：比 --bg 深两档、中性低饱和（S 11%），与标签栏(--surface-2)拉开层次又不发蓝 */
   --surface: #F7F8FA;
   --surface-2: #EFF1F4;
   --hover: #ECEEF2;
@@ -74,6 +75,7 @@
 
 [data-theme="dark"] {
   --bg: #1B1E23;
+  --media-bg: #131519;       /* 深色主题向下压深一档，接近影院感 */
   --surface: #202429;
   --surface-2: #282D33;
   --hover: #2C3138;
@@ -111,6 +113,7 @@
 
 [data-theme="green"] {
   --bg: #EAF2E8;
+  --media-bg: #CDD9CC;       /* 护眼绿：压暗同时降饱和（S 22%→15%），比标签栏(--surface-2 #D8E5D6)更深且不显旧 */
   --surface: #E2ECE0;
   --surface-2: #D8E5D6;
   --hover: #CFDDCD;
@@ -148,6 +151,7 @@
 
 [data-theme="paper"] {
   --bg: #F7F1E3;
+  --media-bg: #E0D7C6;       /* 暖纸：压暗同时降饱和（S 38%→30%），比标签栏(--surface-2 #E9DFC9)更深且不显脏 */
   --surface: #F1E9D7;
   --surface-2: #E9DFC9;
   --hover: #E0D5BC;
@@ -318,10 +322,12 @@ input { font: inherit; color: inherit; }
   background: var(--bg);
   color: var(--text-2);
   outline: none;
-  transition: border-color .12s;
+  transition: border-color .12s, background .12s, color .12s;
 }
-.path-go:hover { border-color: var(--border); }
-.path-go:focus { border-color: var(--accent); }
+/* hover 与路径框 hover 一致（边框 --border），再加与右上角图标同款的 hover 底色；
+   激活/聚焦时边框与输入框激活色一致（--accent）。 */
+.path-go:hover { border-color: var(--border); background: var(--hover); color: var(--text); }
+.path-go:focus, .path-go:active { border-color: var(--accent); }
 /* 顶栏占位：路径框与右侧图标组之间的固定留白。
    16px → 7px：「刷新」与「收藏」之间新增一条 .tb-sep（自身 1px + 顶栏 gap 8px = 9px），
    这里减掉同样的 9px，使路径框与箭头按钮的宽度 / 位置与改动前完全一致。
@@ -356,7 +362,7 @@ input { font: inherit; color: inherit; }
 /* 收起态图标 hover 也要变色：is-off 的特性与 :hover 相同且写在后面，会覆盖 hover 颜色，这里用更高特异性扳回 */
 .tb-btn.is-off:hover { color: var(--text); }
 .tb-btn.is-alert { color: var(--accent); background: var(--accent-soft); }
-/* 禁用态（无文档 / 内置页的刷新）：置灰、hover 不变色、不出背景、鼠标默认指针。
+/* 禁用态（没有活动标签时）：置灰、hover 不变色、不出背景、鼠标默认指针。
    必须写在 is-off:hover 与 is-alert 之后并用 :disabled 提高特异性，才能盖住那两条的可交互反馈。 */
 .tb-btn:disabled { color: var(--text-3); cursor: default; }
 .tb-btn:disabled:hover { background: transparent; color: var(--text-3); }
@@ -485,9 +491,40 @@ input { font: inherit; color: inherit; }
 .tnode .tcount { color: var(--text-3); font-size: 12px; flex: 0 0 auto; }
 .tnode .tpath { margin-left: auto; padding-left: 8px; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 
+/* 打不开的文件：灰显但仍可见（看得见 skill 的完整结构，点开会提示原因）。
+   用 --text-3 而非 opacity——四套主题都有这个变量，灰度随主题走，不会出现「深色下几乎看不见」。
+   不用 not-allowed 光标：仍允许单击选中（选中态本身有意义），双击由 JS 拦并给 toast。 */
+.tnode.is-dim { color: var(--text-3); }
+.tnode.is-dim .tpath { color: var(--text-3); }
+
 
 .tree-empty { padding: 10px 15px; color: var(--text-3); font-size: 12px; line-height: 2; }
 .tree-empty-builtin { line-height: 1.8; }
+
+/* 加载态（tree.js 的 showLoading）：大目录扫描期间占住左树，避免「拖进去没反应」的错觉。
+   颜色全走主题令牌，四套主题自动跟随；文案只说「正在加载」，不提「扫描」——
+   后者会让人以为软件在翻自己的磁盘。 */
+.tree-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  /* 撑满左树可用高度，否则会贴在顶部而不是居中 */
+  min-height: 180px;
+  height: 100%;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.tree-spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: tree-spin .8s linear infinite;
+}
+@keyframes tree-spin { to { transform: rotate(360deg); } }
 
 .tree-stat {
   flex: 0 0 auto;
@@ -679,6 +716,25 @@ input { font: inherit; color: inherit; }
 /* ── 阅读区 ─────────────────────────────────────────────── */
 #scroller { flex: 1 1 auto; min-width: 0; overflow: auto; background: var(--bg); }
 
+/* 纯文本 / 代码 / 配置视图顶部的文件名标题条（Markdown 不显示，保持原样）：
+   与 #doc 同宽居中、左右内边距与 #doc 对齐；随正文一起滚动、不加分隔线，避免多占阅读区高度。 */
+#code-title {
+  width: clamp(700px, 100%, 1660px);
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 20px 32px 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#code-title[hidden] { display: none; }
+/* 有标题条时代码正文不再重复 28px 顶距：标题与代码之间只留 10px */
+#doc.has-code-title { padding-top:0; }
+
 /* 回到顶部：默认隐藏，滚动后淡入；用 class 控制显隐（hidden 属性无法做过渡） */
 .back-top {
   position: absolute;
@@ -710,7 +766,8 @@ input { font: inherit; color: inherit; }
   transition: opacity .3s ease, transform .3s ease, visibility 0s, color .12s, background .12s;
 }
 .back-top:hover { color: var(--text); background: var(--hover); }
-.back-top:active { transform: translateY(0) scale(.94); transition: transform .12s ease, color .12s, background .12s; }
+/* 按下态与图片翻页箭头 .iv-nav:active 同色：强调色浅底 + 强调色图标 */
+.back-top:active { color: var(--accent); background: var(--accent-soft); transform: translateY(0) scale(.94); transition: transform .12s ease, color .12s, background .12s; }
 .back-top .ico { width: 22px; height: 22px; transform: rotate(-90deg); }
 
 #doc {
@@ -758,20 +815,6 @@ input { font: inherit; color: inherit; }
 #doc a { color: var(--accent); text-decoration: none; }
 #doc a:hover { text-decoration: underline; }
 #doc hr { border: none; border-top: 1px solid var(--border); margin: 1.6em 0; }
-/* 关于页的微信群二维码：相对 styles.css 解析，随 ui/ 一起打包，不走文档图片管线 */
-#doc .qr-placeholder {
-  width: 220px; height: 220px; margin: 12px 0;
-  background: url('img/qingmiao.png') center / contain no-repeat;
-}
-/* 关于页问题反馈小节右下角的入口：日志与免责声明同款按钮并排，只在需要时才点 */
-#doc .feedback-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 1.6em 0 0; }
-#doc .feedback-log-btn {
-  padding: 5px 12px; font-size: 12px; line-height: 1.4;
-  color: var(--text-2); background: var(--surface);
-  border: 1px solid var(--border-strong); border-radius: var(--radius);
-  cursor: pointer;
-}
-#doc .feedback-log-btn:hover { background: var(--hover); color: var(--text); }
 
 #doc ul, #doc ol { margin: .8em 0; padding-left: 1.6em; }
 #doc li { margin: .25em 0; }
@@ -891,7 +934,7 @@ input { font: inherit; color: inherit; }
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: .875em;
-  line-height: 1.6;
+  line-height: 1.8;          /* 与 #doc pre code 保持一致，否则行号逐行错位 */
   text-align: right;
   white-space: pre;
   user-select: none;
@@ -903,10 +946,63 @@ input { font: inherit; color: inherit; }
   border-radius: 0;
   white-space: pre;
   font-size: .875em;
-  line-height: 1.6;
+  line-height: 1.8;          /* 代码 / 配置 / 纯文本视图固定 1.8；Markdown 正文代码块同用此规则 */
 }
 /* 复制按钮：外壳相对定位，按钮浮在右上角，不随 pre 横向滚动移动 */
 .code-wrap { position: relative; }
+
+/* 代码 / 配置 / 纯文本视图（第 4 步）：整篇就是一个代码块。
+   去掉 markdown 正文里的上下外边距，让代码顶到正文区顶部；
+   其余（行号列、横向滚动、复制按钮、配色）全部沿用 #doc pre 的既有规则。 */
+.code-view pre { margin: 0; }
+.code-view pre code { tab-size: 4; }
+/* 纯文本视图（txt / rst / log / env / mdx）：字体跟随「内容排版 → 字体」所选正文字体，
+   不再固定等宽；行号 ::before 继承 code 的字体，tabular-nums 保证行号列对齐。
+   选择器必须带 #doc 提高特异性，才压得住 #doc code 的 --font-mono。 */
+#doc .code-view.is-plain code,
+#doc .code-view.is-plain .code-gutter { font-family: var(--doc-font-family); }
+
+/* 逐行 DOM + 软换行（is-lined 由 render.js 在行数未超上限时加上）：
+   超长行折行显示，不再被截断——横向滚动条在长文件里远在文末，实际上等于没有。
+   行号交给每行 ::before 的计数器，而不是整篇共用一个 .code-gutter 列：
+   代码一旦折行，视觉行数就多于源行数，共用列会从折行处起整列错位。
+   --ln-w 由 render.js 按总行数的位数写入，保证所有行的行号列等宽。
+   注意选择器必须带 #doc：#doc pre / #doc pre code 是 ID 特异性，
+   只写 .code-view pre.is-lined 会被 display:flex 与 code 的 flex:0 0 auto 压掉（实测踩过）。 */
+#doc .code-view pre.is-lined { display: block; counter-reset: code-line; }
+#doc .code-view pre.is-lined > code {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  white-space: normal;      /* 折行交给每行的 .code-text */
+}
+#doc .code-view .code-line {
+  display: flex;
+  align-items: flex-start;
+  min-height: 1.8em;        /* 空行不能塌成 0 高（空 flex 项没有内容高度）；与行高一致 */
+}
+#doc .code-view .code-line::before {
+  counter-increment: code-line;
+  content: counter(code-line);
+  flex: 0 0 auto;
+  width: var(--ln-w, 3ch);
+  padding-right: 12px;
+  margin-right: 12px;
+  border-right: 1px solid var(--border);
+  color: var(--text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;        /* 手动选中复制时不带行号 */
+}
+#doc .code-view .code-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;  /* 没有空格的超长串（base64 / 长 URL）也要能折 */
+  tab-size: 4;
+}
+
 .code-copy {
   position: absolute;
   top: 6px;
@@ -957,6 +1053,7 @@ input { font: inherit; color: inherit; }
 /* iframe（如 B 站播放器）16:9，居中，宽度对齐正文上限；height 由比例推导 */
 #doc iframe {
   display: block;
+  border: 0;                 /* 去掉浏览器默认的 2px inset 边框，网络视频外圈不再多一条线 */
   width: min(840px, 100%);
   max-width: 100%;
   aspect-ratio: 16 / 9;
@@ -1028,7 +1125,7 @@ mark.is-current { outline: 2px solid var(--accent); }
 }
 #empty .empty-title { font-size: 22px; font-weight: 600; }
 #empty .empty-sub { color: var(--text-2); line-height: 1.8; }
-#empty .empty-hint { color: var(--text-3); font-size: 13px; margin-top: -6px; }
+#empty .empty-hint { color: var(--text-3); font-size: 14px; line-height: 2; }
 
 /* 拖入时整个窗口边框高亮（PRD 4.13）——用内描边，不占布局、不挤动内容 */
 body.is-dragover::after {
@@ -1081,7 +1178,7 @@ body.is-dragover::after {
   background: var(--bg);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .18);
   z-index: 50;
   /* 显隐走透明度过渡：关闭时先渐隐 300ms，播完再由 JS 置 hidden（display:none 无法过渡） */
   opacity: 1;
@@ -1200,7 +1297,7 @@ body.is-dragover::after {
   min-width: 168px; padding: 4px;
   background: var(--bg);
   border: 1px solid var(--border-strong); border-radius: 10px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .18);
 }
 .font-opt {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -1221,6 +1318,16 @@ body.is-dragover::after {
 }
 .btn-apply:hover { background: var(--accent-soft); }
 .btn-apply:disabled { color: var(--text-3); border-color: var(--border-strong); cursor: default; background: none; }
+
+/* 设置面板里「当前标签用不到」的项：整行压暗 + 控件不可点。
+   只表达「现在改它没反应」，不改 state.settings——切回文档后原来的设置原样还在。
+   选中态改成中性灰：置灰行里那个强调色按钮会让人以为还能点。 */
+.prow.is-off { opacity: .55; }
+.prow.is-off .plabel { color: var(--text-3); }
+.seg button:disabled { color: var(--text-3); cursor: default; }
+.seg button:disabled.is-on { background: var(--border); color: var(--text-2); }
+.font-select-trigger:disabled { color: var(--text-3); border-color: var(--border-strong); cursor: default; }
+.font-select-trigger:disabled:hover { border-color: var(--border-strong); }
 
 /* 危险色文字链接：无边框的紧凑样式 */
 .link-danger { color: var(--hl-deletion); font-size: 12px; line-height: 2; padding: 2px 8px; border-radius: 4px; }
@@ -1262,6 +1369,7 @@ body.is-dragover::after {
 @media (prefers-reduced-motion: reduce) {
   .toast { animation: none; transition: none; }
   #btn-fav.is-pulse .ico { animation: none; }
+  .tree-spinner { animation: none; }
 }
 .toast.warn { color: #FF8A80; }
 .toast.ok { color: #7EE787; }
@@ -1278,12 +1386,12 @@ body.is-dragover::after {
 }
 .modal-box {
   position: relative;
-  width: min(440px, 90vw);
+  width: min(480px, 90vw);
   padding: 32px 28px 20px;
   background: var(--bg);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, .28);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .25);
 }
 .modal-text { margin-bottom: 16px; line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; word-break: break-word; }
 /* 带输入框的确认层：标题与输入框间距收紧 */
@@ -1364,6 +1472,284 @@ body.is-dragover::after {
   font-size: 12px;
   pointer-events: none;
 }
+
+/* ── 图片查看器 ─────────────────────────────────────────── */
+/* 与 #scroller 并列占满正文区：缩放平移都由 transform 承担，不产生滚动条。 */
+.imgview {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg);
+  /* 容器查询的参照：工具条按图片区自身的宽度换档（见下方 @container）。
+     子节点全是绝对定位，内联轴的尺寸隔离（inline-size containment）不会改变它的布局结果。 */
+  container-type: inline-size;
+}
+.imgview[hidden] { display: none; }
+/* 棋盘格衬底：png / webp 的透明区在纯色底上看不出边界，透明图等于「缺了一块」。
+   格子颜色取自主题变量（见下方 --border 与 --surface 的混色），四套主题各自协调，不硬编码灰度。 */
+.iv-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--surface);
+  /* 棋盘格：格子颜色取 --border 往底色 --surface 混一半（弱化 50%）。
+     原先用满强度的 --border 画格，格子比图片内容还抢眼；
+     但不能弱化过头——棋盘格的作用是标示透明区，弱到看不见，透明图会被误认成纯色底。
+     四套主题各自协调，不硬编码灰度。
+     color-mix 必须直接写在声明里：若改走自定义属性再 var() 引入，替换发生在计算阶段，
+     不认 color-mix 的旧内核会把整条声明判为无效、棋盘格直接消失，而不是退回上一条兜底。 */
+  background-image:
+    linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%),
+    linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--border) 50%, var(--surface)) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--border) 50%, var(--surface)) 75%),
+    linear-gradient(45deg, color-mix(in srgb, var(--border) 50%, var(--surface)) 25%, transparent 25%, transparent 75%, color-mix(in srgb, var(--border) 50%, var(--surface)) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 8px 8px;
+  /* 与标签栏 / 正文区拉开层次：棋盘格（--surface）与容器底（--bg）只差几个灰阶，
+     浅色下边界会糊成一片。内描边负责精确边界，内阴影负责层次，两者互补。
+     阴影画在背景之上、图片之下，所以只有四周的棋盘格变暗，图片本身不受影响；
+     工具条与信息牌是 stage 的兄弟节点，也不受影响。
+     不改布局：stage 的 rect 不变，大图自动适应窗口的计算口径不受影响。 */
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    inset 0 0 30px rgba(0, 0, 0, 0.08);
+  cursor: grab;
+  touch-action: none;          /* 触屏拖动不被浏览器手势抢走 */
+}
+.iv-stage.is-dragging { cursor: grabbing; }
+.iv-img {
+  max-width: none;
+  max-height: none;
+  transform-origin: center center;
+  user-select: none;
+  -webkit-user-drag: none;
+  will-change: transform;      /* 缩放平移只改 transform，不触发重排 */
+}
+.iv-info {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-3);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 0px 8px rgba(0, 0, 0, .12);
+  pointer-events: none;
+}
+.iv-info:empty { display: none; }
+/* 文件名比元信息大 2px、颜色深一档（与音视频信息条 .mv-name 同一套层级） */
+.iv-info .iv-name { color: var(--text-2); }
+.iv-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 20px;
+  /* 居中方式：左右 inset + auto margin，而不是 left:50% + translateX(-50%)。
+     绝对定位盒子的收缩宽度上限是「容器宽 − left」，写 left:50% 就等于把工具条永久卡在半宽以内：
+     实测容器 884px 时工具条只有 442px，按钮被压窄、「适应窗口」「还原」被折成两行。
+     左右都留 12px，工具条能用满除边距外的整宽；真正挤不下时按整块换行（wrap），而不是把按钮文字折断。 */
+  margin: 0 auto;
+  width: fit-content;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+}
+.iv-bar[hidden] { display: none; }
+/* 按钮默认就有底色与描边：纯文字按钮在工具条上读不出「可点」，
+   用户只有鼠标移上去才知道能按。三档反馈由浅到深：默认（灰底）→ hover（强调浅底 + 实色描边）
+   → 选中（再加内描边）→ 按下（强调色实底反色）。 */
+.iv-bar button {
+  /* 不参与收缩、也不折字：按钮文字被压成两行是挤压的第一症状，
+     宁可整块换到下一行（容器 flex-wrap），也不能把「适应窗口」拆成两行。 */
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 6px 14px;
+  font-size: 14px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+/* hover：底色换成主题强调浅色 + 描边提到实色强调色。
+   之前只换 --hover（四套主题里都贴着 --surface-2），几乎看不出反应。 */
+.iv-bar button:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+/* 选中态（当前生效的模式）：实色描边 + 内描边，比 hover 更重一档 */
+.iv-bar button.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.iv-bar button.is-on:hover { color: var(--text); }
+/* 按下：整块反色（强调色实底 + 白字），点击瞬间有明确落点。
+   :active 与 .is-on 特异性相同，所以必须写在 .is-on 之后，否则已选中的按钮按下没反应。 */
+.iv-bar button:active,
+.iv-bar button.is-on:active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: none;
+}
+.iv-pct { flex: 0 0 auto; min-width: 56px; text-align: center; font-size: 14px; color: var(--text-3); }
+.iv-sep { flex: 0 0 auto; width: 1px; height: 22px; background: var(--border-strong); margin: 0 4px; }
+.iv-pos { flex: 0 0 auto; min-width: 64px; text-align: center; font-size: 14px; color: var(--text-3); }
+/* 窄容器换档：按 .imgview 的宽度判断，而不是窗口宽度——
+   左侧目录树与右侧大纲都会吃掉宽度，窗口够宽但图片区很窄时，视口媒体查询会判错。
+   540px 是「默认尺寸工具条（含位置计数约 527px）刚好放不下」的临界值。
+   收掉分隔线、收紧内边距与字号后约 330–380px，仍放不下就整块换行（.iv-bar 已开 wrap）。 */
+@container (max-width: 540px) {
+  .iv-bar { gap: 4px; padding: 6px 8px; }
+  .iv-bar button { padding: 5px 9px; font-size: 13px; }
+  .iv-sep { display: none; }
+  .iv-pct { min-width: 46px; font-size: 13px; }
+  .iv-pos { min-width: 0; font-size: 13px; }
+}
+/* 翻页箭头：贴在正文区左右两侧，垂直居中。
+   80px 是为了在「图片占满正文区」时仍然一眼找得到——34px 时箭头会被大图淹没，
+   而翻页是查看器里最高频的动作，不该靠 hover 才被发现。
+   阴影 + --border-strong 描边让它从棋盘格底上浮起来；半透明底避免压住图片细节。 */
+.iv-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  color: var(--text-2);
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity .12s, background .12s, color .12s, box-shadow .12s;
+}
+.iv-nav:not(:disabled):hover {
+  opacity: 1;
+  background: var(--hover);
+  color: var(--text);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+}
+.iv-nav:not(:disabled):active { background: var(--accent-soft); color: var(--accent); }
+/* 禁用态：到头 / 没有序列。必须一眼看得出不可点，否则用户会以为卡住了。
+   主人实测后要求保留阴影（去掉阴影后禁用态在棋盘格底上几乎看不见），
+   靠 0.5 透明度表达「不可点」，阴影只负责让它从图上浮起来。
+   注意：这里**不能**写 pointer-events: none —— 禁用箭头盖在 stage 上方，
+   事件穿透到 stage 后会把双击当成「放大/还原」、把滚轮当成缩放、把拖动当成平移。
+   保留命中区域，由 disabled 吞掉点击，事件就不会落到下面的图片上。 */
+.iv-nav:disabled {
+  opacity: 0.5;
+  cursor: default;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+}
+.iv-nav svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.iv-prev { left: 16px; }
+.iv-next { right: 16px; }
+.iv-err {
+  padding: 24px 32px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* ── 音视频查看器 ───────────────────────────────────────── */
+/* 与 #imgview 同构：与 #scroller 并列占满正文区，容器本身不滚动。 */
+.mediaview {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--media-bg);   /* 媒体区比页面深一档（各主题单独定值，见主题块） */
+  /* 仅保留 1px 轻暗线定边界（浅色三主题）：纯黑 8% 半透明叠在底色上，自动继承底色色相、三主题对比一致；
+     不用手配的灰/绿/黄，也不用 30px 内阴影（会压灰发闷）。
+     画在背景之上、内容之下，视频/音频/信息条不受影响；不改布局尺寸。 */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+}
+.mediaview[hidden] { display: none; }
+/* 深色主题不加内描边与内阴影：底已压到近黑，再叠暗色阴影只会发糊；内阴影只给三个浅色主题。 */
+[data-theme="dark"] .mediaview { box-shadow: none; }
+.mv-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mv-stage[hidden] { display: none; }
+.mv-player { outline: none; }
+.mv-video {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  background: #000;
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+}
+.mv-audio {
+  width: min(560px, 100%);
+  max-width: 560px;
+}
+.mv-info {
+  flex: 0 0 auto;
+  max-width: 100%;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 文件名比「类型 / 大小 / 时长」大 2px、颜色深一档（--text-3 → --text-2） */
+.mv-info .mv-name { font-size: 15px; color: var(--text-2); }
+.mv-err {
+  max-width: 560px;
+  padding: 20px 28px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.mv-err[hidden] { display: none; }
 
 /* ── 滚动条 ─────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -1495,7 +1881,7 @@ pre.mermaid-failed { border-color: var(--hl-deletion); }
   background: var(--bg);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .18);
 }
 .ctx-menu button {
   display: block;

@@ -61,7 +61,7 @@
         <svg class="ico"><use href="#i-doc"/></svg>
       </button>
         <div class="root-wrap">
-        <input id="root-name" class="root-name" type="text" spellcheck="false" autocomplete="off" placeholder="输入目录或 .md 文件，回车 / 点箭头打开" aria-label="当前目录或文档路径，可直接编辑">
+        <input id="root-name" class="root-name" type="text" spellcheck="false" autocomplete="off" placeholder="输入目录或文件路径，回车 / 点箭头打开" aria-label="当前目录或文件路径，可直接编辑">
         <button id="root-clear" class="root-clear" type="button" title="清除当前路径" aria-label="清除当前路径">
           <svg class="ico"><use href="#i-close"/></svg>
         </button>
@@ -73,10 +73,10 @@
         <svg class="ico"><use href="#i-go"/></svg>
       </button>
       <span class="spacer"></span>
-      <button id="btn-refresh" class="tb-btn" title="刷新当前文档（F5）" aria-label="刷新">
+      <button id="btn-refresh" class="tb-btn" title="刷新当前文件（F5）" aria-label="刷新">
         <svg class="ico"><use href="#i-refresh"/></svg>
       </button>
-      <button id="btn-search" class="tb-btn" title="在文档中查找（Ctrl+F）" aria-label="在文档中查找">
+      <button id="btn-search" class="tb-btn" title="在文件中查找（Ctrl+F）" aria-label="在文件中查找">
         <svg class="ico"><use href="#i-search"/></svg>
       </button>
       <button id="btn-outline" class="tb-btn" title="文档大纲（Ctrl+\）" aria-label="文档大纲">
@@ -113,7 +113,7 @@
             </button>
           </div>
         </div>
-        <div id="tree" role="tree" tabindex="0" aria-label="文档目录树"></div>
+        <div id="tree" role="tree" tabindex="0" aria-label="文件目录树"></div>
         <div id="tree-stat" class="tree-stat"></div>
       </aside>
       <div id="splitter" title="拖拽调整目录树宽度"></div>
@@ -133,9 +133,9 @@
           <span class="bar-track"><i></i></span>
         </div>
         <div id="searchbar" hidden>
-          <input id="search-input" type="search" placeholder="在当前文档中查找…" autocomplete="off" spellcheck="false">
+          <input id="search-input" type="search" placeholder="在当前文件中查找…" autocomplete="off" spellcheck="false">
           <span id="search-count"></span>
-          <button class="sbtn" data-search="folder" title="在当前文件夹的所有文档中查找">全目录查找</button>
+          <button class="sbtn" data-search="folder" title="在当前文件夹的所有文件中查找">全目录查找</button>
           <button class="sbtn" data-search="prev" title="上一个（Shift+Enter）">上一个</button>
           <button class="sbtn" data-search="next" title="下一个（Enter）">下一个</button>
           <button class="sbtn sbtn-close" data-search="close" title="关闭（Esc）" aria-label="关闭查找">
@@ -146,10 +146,17 @@
         <div class="doc-row">
           <div class="scroller-wrap">
             <div id="scroller">
+              <!-- 纯文本 / 代码 / 配置视图的文件名标题条：仅代码分支显示，Markdown 不显示 -->
+              <div id="code-title" hidden></div>
               <article id="doc" hidden></article>
               <section id="empty" hidden></section>
             </div>
-            <button id="back-top" class="back-top" type="button" title="回到文档顶部" aria-label="回到文档顶部">
+            <!-- 图片查看器：与 #scroller 并列而不是塞进去——查看器自己管缩放平移，
+                 不该受文档滚动容器的滚动条与宽度约束影响。 -->
+            <div id="imgview" class="imgview" hidden></div>
+            <!-- 音视频查看器：与 #imgview 同构，只挂原生播放器控件，不参与文档滚动/缩放。 -->
+            <div id="mediaview" class="mediaview" hidden></div>
+            <button id="back-top" class="back-top" type="button" title="回到文件顶部" aria-label="回到文件顶部">
               <svg class="ico"><use href="#i-chevron"/></svg>
             </button>
           </div>

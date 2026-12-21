@@ -1,155 +1,96 @@
-// 内置帮助页（关于轻瞄 / 帮助中心 / 更新日志；问题反馈入口并入关于页）。
-// 三页均为 Markdown，走现有 renderInto 渲染管线：复用排版样式、自动生成大纲、网络策略照常生效。
-// 标签 path 使用 BUILTIN_PREFIX 保留前缀，不对应真实文件。
+// 内置帮助页（关于轻瞄 / 帮助中心 / 更新日志 / 免责声明）。
+// 正文是随包的 md 文件（src-tauri/resources/help/*.md），不再嵌在 JS 字符串里：
+// 改内容只改 md，发版时随 bundle.resources 一起带走；渲染走与普通文档完全相同的管线。
+// 标签 path 使用 BUILTIN_PREFIX 保留前缀，不对应真实文件；真实目录由后端 help_dir 给出，
+// 正文用 read_text 读，md 里的相对图片路径按该真实文件路径解析（imagesrc 协议）。
 
 import { BUILTIN_PREFIX } from './state.js';
 import { esc } from './dom.js';
+import { helpDir, readText, errText, isDev } from './ipc.js';
+import { log } from './log.js';
 import { APP_VERSION, APP_DATE } from './build-info.js';
 
 const P = BUILTIN_PREFIX;
 
-export const HELP_PAGES = [
-  { key: 'about', path: P + 'about', title: '关于轻瞄' },
-  { key: 'guide', path: P + 'guide', title: '帮助中心' },
-  { key: 'release', path: P + 'release', title: '更新日志' },
-];
+// md 里可用的版本占位符（目前只有关于页「当前版本号」使用）。
+// 值来自 build-info.js，由 npm run sync-version / npm run dist 按 package.json.version 生成，
+// 所以发版只改 package.json 一处，md 里的占位符无需手改。
+const VARS = { APP_VERSION, APP_DATE };
 
-
-const CONTENT = {
-  about: `# 轻瞄阅读器 Qingmiao Reader
-
-当前版本号：${APP_VERSION} · ${APP_DATE}
-
-Qingmiao Reader 亦称 QM Reader，QM也寓意 Quick Markdown。**轻瞄一眼，只读不写...**
-
-轻瞄是一个本地 Markdown 的轻量阅读器，体积不到10M，轻便小巧，可快速的启动和打开文件。软件目前仅支持阅读文档，目前不支持编辑，可能某天为了实现“轻瞄”和“淡写”的组合，而增加一个“淡写”的插件来支持编辑。
-
-## 它能做什么
-
-- **只读浏览**：采用“目录树 + 多标签”的界面布局，支持一次打开多篇文档
-- **筛选定位**：在目录栏中输入文档名可实时筛选，快速找到对应的文件
-- **内容搜索**：点击右上角的搜索图标或Ctrl+F，开启内容搜索，可快速查找和跳转到对应的位置或文件
-- **大纲导航**：点击右上角的大纲图标，显示文档标题大纲，可滚动高亮显示当前大纲位置
-- **舒适排版**：支持四种主题配色、 且支持调整阅读内容的字体大小、正文行高，字体类型
-- **本地优先**：内容中的网络图片默认拦截，是否加载由用户自行决定；文档打开历史、阅读位置记录在本地的缓存中
-- **文档大小**：适合打开小型 Markdown 文档；大文件会占用较多内存，建议改用 VS Code、Typora 等专业工具
-
-## 问题反馈
-
-如果对我们的软件有什么建议或意见，欢迎添加我们的微信，我们会尽可能根据您的意见对软件进行优化和调整。
-
-<div class="qr-placeholder"></div>
-
-
-
-<div class="feedback-actions"><button type="button" class="feedback-log-btn" data-act="open-legal-doc" data-doc="disclaimer">免责声明</button><button type="button" class="feedback-log-btn" data-act="open-log-dir">缓存日志目录</button></div>`,
-
-  guide: `# 帮助中心
-
-以下是软件的所有功能使用说明。按一般查看文档的顺序，把所有功能简单描述一遍。
-
-## 下载与安装
-
-- 用户可以从github中下载最新版本
-- 轻瞄阅读器采用Tauri+WebView2，仅支持Win10,Win11系统安装
-
-## 功能与界面
-
-- 软件界面采用上下结构，内容区为左中右三部份组成，上部展示多个功能图标和文档路径，下部展示目录树及标签页和内容大纲栏
-- 主功能栏左侧的图标负责打开目录树功能区，文件夹和文档
-- 主功能栏右侧图标负责内容区的功能操作和软件的主题、内容排版设置及帮助页面的入口
-- 左侧显示文档目录树，展示文档所在目录，及其子目录和文档
-- 中间展示多标签结构，最多同时打开20个标签页，
-- 右侧显示内容大纲，可随意展开收起
-
-## 打开文档
-
-- 点击顶栏的文件夹图标**打开文件夹**选择整个目录，即可在左侧目录栏中显示当前文件夹下所有\`.md\`文件
-- 点击顶栏的文件图标**打开文件**选单个 \`.md\`
-- 在顶栏路径框里输入目录或 \`.md\` 路径，按回车或点右侧箭头
-- 支持把文件夹 或 \`.md\` 文件直接拖进窗口
-
-## 目录树与筛选
-
-- 左侧目录树双击文件在新标签打开（单击只选中高亮）；点文件夹展开 / 收起
-- 顶部筛选框输入关键字，实时过滤文件名；点右侧 ✕ 清空
-- 拖动目录树右边缘可调整宽度；点顶栏第一个图标可整体收起目录树
-
-## 标签页操作
-
-- 可同时打开多个文档，点标签切换；标签太多时两端出现滚动箭头，支持同时打开20个文件
-- 点击标签的X图标、或按 \`Ctrl+W\` 关闭当前标签；\`Ctrl+Tab\` 切换下一个
-- 标签上点右键：关闭 / 关闭其它 / 关闭全部；\`Ctrl+Shift+W\` 一键关闭全部
-- 文件在资源管理器里被改名后，标签会自动跟到新名字，阅读位置也一起带过去
-
-## 内容搜索功能
-
-- 点击右上角的搜索图标，或 \`Ctrl+F\` 在当前文档中查找，命中的全部高亮
-- 搜索条上的**当前目录搜索**按钮打开弹层：可在**当前文件夹**的所有 Markdown 里搜同一个词，点击搜索结果直接打开文件并跳到对应位置
-
-## 大纲
-
-- 点顶栏的文档大纲图标（或 \`Ctrl+\\\`）在内容区右侧展开或关闭大纲
-- 左侧显示当前文档的大纲，滚动正文时同步高亮所在章节
-
-## 排版设置
-
-- 顶栏调色板图标：浅色 / 深色 / 护眼绿 / 暖纸四套主题可选（窗口标题栏会自动跟随系统配色）
-- 设置图标：字号（14 / 16 / 18 / 20）、行高（紧凑 / 标准 / 宽松）、正文字体、网络加载策略、阅读位置清理
-- 内置的「瞄楷 / 瞄宋」只包含常用字，生僻字会自动回退到系统字体显示
-- 设置面板底部可一键**恢复默认设置**，重置将会把软件的主题配色、字号、行高、正文字体、目录宽度与折叠、大纲、网络资源加载策略全部恢复为默认值。
-
-## 网络资源
-
-软件本身不联网：不检查更新、不上报数据、不拉取远程配置。文档里的远程图片与视频默认也不加载，显示为占位块——只有你点「加载本次」或「始终允许」时，才会从原地址取。设置里可以改默认策略。
-
-## 阅读位置
-
-文档阅读位置软件会记录下载，下次打开同一篇文档时保持在之前阅读的位置。在“设置”中的**阅读位置记忆**可以清除所有阅读记录。
-
-## 文档大小
-
-- 轻瞄适合阅读中小型 Markdown 文档：3 MB 以内直接打开；3–8 MB 会提示内存开销，确认后才打开；超过 8 MB 不予打开。
-- 个别文档整篇是一张大表格或超长代码块，内容无法拆开处理，会提示无法完整展示。
-- 更大的文档请用 VS Code、Typora 等专业工具查看。
-
-## 快捷键
-
-| 按键 | 作用 |
-| --- | --- |
-| \`Ctrl+O\` | 打开文件 |
-| \`Ctrl+B\` | 收起 / 展开目录树 |
-| \`Ctrl+F\` | 在文档中查找（也可点顶栏搜索图标） |
-| \`Ctrl+Tab\` | 下一个标签 |
-| \`Ctrl+W\` | 关闭当前标签 |
-| \`Ctrl+Shift+W\` | 关闭全部标签 |
-| \`F5\` | 刷新当前文档 |
-| \`Ctrl+R\` | 刷新当前目录（左栏文件列表） |
-| \`Esc\` | 关闭弹层 / 查找框 / 全目录结果 |`,
-
-  release: `# 更新日志
-
-## ${APP_VERSION}
-
-发布日期：${APP_DATE}
-
-- 轻瞄阅读器首次发布
-- 支持快速度启动，阅读Markdown文档
-- 支持界面多主题切换，内容展示可用户自主灵活定制
-- 支持多标签同时打开多个文档，文档内容大纲右侧展示
-- 支持内容快速查找`,
-};
-
-export function helpContent(path) {
-  const page = HELP_PAGES.find((p) => p.path === path);
-  return page ? (CONTENT[page.key] || '') : '';
+function fillVars(text) {
+  return String(text).replace(/\{\{(APP_VERSION|APP_DATE)\}\}/g, (m, k) => VARS[k] ?? m);
 }
 
-/** 渲染帮助入口浮层（三个文字链接）。 */
+export const HELP_PAGES = [
+  { key: 'about', path: P + 'about', title: '关于轻瞄', file: 'about.md' },
+  { key: 'guide', path: P + 'guide', title: '帮助中心', file: 'guide.md' },
+  { key: 'release', path: P + 'release', title: '更新日志', file: 'release.md' },
+  { key: 'disclaimer', path: P + 'disclaimer', title: '免责声明', file: 'disclaimer.md' },
+];
+
+let dirPromise = null;
+
+/** 后端给的内置文档目录（进程内缓存；失败不缓存，下次点击还能重试）。 */
+function helpDirOnce() {
+  if (!dirPromise) {
+    dirPromise = helpDir().catch((e) => {
+      dirPromise = null;
+      throw e;
+    });
+  }
+  return dirPromise;
+}
+
+/**
+ * 读取内置页正文。
+ * 返回 { text, base }：base 是该页 md 的真实路径，供 md 内相对图片路径解析。
+ * 读取失败不抛：返回一段说明性 Markdown，让页面正常渲染而不是空白或未捕获异常。
+ */
+export async function loadHelpDoc(path) {
+  const page = HELP_PAGES.find((p) => p.path === path);
+  if (!page) return { text: '', base: null };
+  try {
+    const dir = String(await helpDirOnce()).replace(/[\\/]+$/, '');
+    const file = `${dir}/${page.file}`;
+    const p = await readText(file);
+    return { text: fillVars(p.text), base: file };
+  } catch (e) {
+    log.warn('help', `读取内置页失败 ${page.file}：${errText(e)}`);
+    return { text: `# ${page.title}\n\n内置文档读取失败：${errText(e)}`, base: null };
+  }
+}
+
+// 开发态专用入口：只有 debug 构建（npm start）才在帮助浮层末尾追加「缓存目录」。
+// 状态在启动时查一次并缓存；每次打开浮层再向后端确认（一次 invoke 很轻），
+// 正式包（is_dev 恒为 false）界面永远不会出现该入口，后端命令层还有一道 debug_assertions 闸门。
+let devMode = null;
+
+/** 启动时预取开发态标志，避免首次打开帮助浮层时入口才出现/消失。失败按正式包处理。 */
+export function initDevMode() {
+  return isDev()
+    .then((v) => { devMode = v === true; })
+    .catch(() => { devMode = false; });
+}
+
+function paintHelpPanel(p) {
+  const items = HELP_PAGES.map((page) =>
+    `<button class="help-link" data-help="${esc(page.key)}">${esc(page.title)}</button>`
+  );
+  if (devMode === true) items.push('<button class="help-link" data-help="cache">缓存目录</button>');
+  p.innerHTML = items.join('');
+}
+
+/** 渲染帮助入口浮层（四个文字链接；开发构建末尾追加「缓存目录」）。 */
 export function renderHelpPanel() {
   const p = document.querySelector('#panel-help');
   if (!p) return;
-  p.innerHTML = HELP_PAGES.map((page) =>
-    `<button class="help-link" data-help="${esc(page.key)}">${esc(page.title)}</button>`
-  ).join('');
+  paintHelpPanel(p);
+  isDev()
+    .then((v) => {
+      const next = v === true;
+      if (next === devMode) return;
+      devMode = next;
+      if (p.isConnected && !p.hidden) paintHelpPanel(p);
+    })
+    .catch(() => {});
 }

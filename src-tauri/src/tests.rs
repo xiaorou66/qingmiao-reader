@@ -110,6 +110,36 @@ fn media_registry_evicts_oldest_and_ids_are_opaque() {
 }
 
 #[test]
+fn plain_path_strips_verbatim_prefix() {
+    // 返回给前端的路径不能带 \\?\，否则前端按 dir/file 拼出正斜杠后读盘报 123
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\Program Files\QingmiaoReader\resources\help")),
+            r"C:\Program Files\QingmiaoReader\resources\help"
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\help")),
+            r"\\server\share\help"
+        );
+    }
+    assert_eq!(plain_path(Path::new("C:/notes/help")), "C:/notes/help");
+}
+
+#[test]
+fn io_path_normalizes_slashes_in_verbatim_path() {
+    // 已带前缀的路径混入正斜杠时必须改回反斜杠，否则 Windows 报 os error 123
+    #[cfg(windows)]
+    {
+        let p = io_path(Path::new(r"\\?\C:\Program Files\QingmiaoReader\resources\help/about.md"));
+        assert_eq!(
+            p.to_string_lossy(),
+            r"\\?\C:\Program Files\QingmiaoReader\resources\help\about.md"
+        );
+    }
+}
+
+#[test]
 fn io_path_only_prefixes_long_windows_paths() {        let short = Path::new("C:/notes/a.md");
     assert_eq!(io_path(short), short);
     #[cfg(windows)]
@@ -123,11 +153,12 @@ fn io_path_only_prefixes_long_windows_paths() {        let short = Path::new("C:
 }
 
 #[test]
-fn scan_dir_lists_md_recursively_and_skips() {
+fn scan_dir_lists_all_files_recursively_and_skips() {
     let root = tmp_dir("scan");
     fs::write(root.join("顶层.md"), "# a").unwrap();
     fs::write(root.join("笔记.MD"), "# b").unwrap();
     fs::write(root.join("readme.txt"), "x").unwrap();
+    fs::write(root.join("script.py"), "print(1)").unwrap();
     fs::create_dir_all(root.join("子目录")).unwrap();
     fs::write(root.join("子目录").join("深层.md"), "# c").unwrap();
     fs::create_dir_all(root.join("node_modules").join("pkg")).unwrap();
@@ -141,12 +172,15 @@ fn scan_dir_lists_md_recursively_and_skips() {
     .unwrap();
 
     let rels: HashSet<&str> = resp.entries.iter().map(|e| e.rel.as_str()).collect();
-    assert_eq!(rels.len(), 3);
+    // 扫描不再按扩展名过滤：打不开的文件也要进树（前端负责灰显），
+    // 否则用户看不到「这个 skill 里还有哪些东西」。
+    assert_eq!(rels.len(), 5);
     assert!(rels.contains("顶层.md"));
     assert!(rels.contains("笔记.MD"));
     assert!(rels.contains("子目录/深层.md"));
+    assert!(rels.contains("readme.txt"), "非 md 文件必须出现在扫描结果里");
+    assert!(rels.contains("script.py"), "代码文件必须出现在扫描结果里");
     assert!(!rels.iter().any(|r| r.contains("node_modules")));
-    assert!(!rels.iter().any(|r| r.ends_with(".txt")));
     assert!(!resp.truncated);
     assert_eq!(resp.skipped_dirs, 1);
     // 绝对路径不应当带 \\?\ 前缀
@@ -221,6 +255,78 @@ fn decode_text_prefers_utf8_then_gbk_then_errors() {
     // 0xFF 不是合法的 GBK 首字节 → 两者都失败
     let e = decode_text(&[0xFF, 0xFF, 0xFF]).unwrap_err();
     assert_eq!(e.kind, "not_text");
+}
+
+/// UTF-16 必须能读。Windows 上很常见：PowerShell 5.1 的 Out-File / `>` 重定向、
+/// 记事本另存为「Unicode」都是 UTF-16LE。
+#[test]
+fn decode_text_reads_utf16_with_bom() {
+    // "hi" 的 UTF-16LE = 68 00 69 00
+    let (t, enc) = decode_text(&[0xFF, 0xFE, 0x68, 0x00, 0x69, 0x00]).unwrap();
+    assert_eq!(t, "hi");
+    assert_eq!(enc, "utf-16le");
+
+    // 大端：00 68 00 69
+    let (t, enc) = decode_text(&[0xFE, 0xFF, 0x00, 0x68, 0x00, 0x69]).unwrap();
+    assert_eq!(t, "hi");
+    assert_eq!(enc, "utf-16be");
+
+    // 带 BOM 的中文也要对
+    let mut le = vec![0xFF, 0xFE];
+    for u in "中文".encode_utf16() {
+        le.extend_from_slice(&u.to_le_bytes());
+    }
+    let (t, enc) = decode_text(&le).unwrap();
+    assert_eq!(t, "中文");
+    assert_eq!(enc, "utf-16le");
+
+    // BOM 说是 UTF-16 但内容是坏的：明确报「已损坏」，不要当成 UTF-8 / GBK 硬解
+    let e = decode_text(&[0xFF, 0xFE, 0x00]).unwrap_err();
+    assert_eq!(e.kind, "not_text");
+}
+
+/// 无 BOM 的 UTF-16：纯 ASCII 内容是**合法的 UTF-8 字节序列**，所以旧实现会
+/// 「解码成功」并给出一屏夹着 NUL 的乱码，且没有任何提示——这是最糟的一种失败。
+#[test]
+fn decode_text_sniffs_utf16_without_bom() {
+    let mut le = Vec::new();
+    for u in "const x = 1;\n".encode_utf16() {
+        le.extend_from_slice(&u.to_le_bytes());
+    }
+    let (t, enc) = decode_text(&le).unwrap();
+    assert_eq!(t, "const x = 1;\n");
+    assert_eq!(enc, "utf-16le");
+    assert!(!t.contains('\0'), "解出来不能夹着 NUL");
+
+    let mut be = Vec::new();
+    for u in "abc".encode_utf16() {
+        be.extend_from_slice(&u.to_be_bytes());
+    }
+    let (t, enc) = decode_text(&be).unwrap();
+    assert_eq!(t, "abc");
+    assert_eq!(enc, "utf-16be");
+}
+
+/// 探测绝不能误判：正常文件不能被 UTF-16 探测改坏。这是本条改动最大的风险。
+#[test]
+fn utf16_sniff_never_misfires_on_normal_files() {
+    // 普通 ASCII / UTF-8 / GBK 都不含 NUL，探测必须全部放过
+    assert!(sniff_utf16(b"hello world").is_none());
+    assert!(sniff_utf16("中文内容，没有 NUL".as_bytes()).is_none());
+    assert!(sniff_utf16(&[0xD6, 0xD0, 0xCE, 0xC4]).is_none());
+    // 单字节长度（奇数）不是完整码元，直接放弃
+    assert!(sniff_utf16(b"abc").is_none());
+    assert!(sniff_utf16(b"").is_none());
+    // 两侧零字节一样多（对称）不是 UTF-16 的形态：真 UTF-16 只有高位那一侧为 0
+    assert!(sniff_utf16(&[0x00, 0x00, 0x00, 0x00]).is_none());
+
+    // 关键回归：这些必须仍然按原样解出来，编码名不变
+    let (t, enc) = decode_text(b"plain ascii").unwrap();
+    assert_eq!((t.as_str(), enc), ("plain ascii", "utf-8"));
+    let (t, enc) = decode_text("带 BOM 之外的中文".as_bytes()).unwrap();
+    assert_eq!((t.as_str(), enc), ("带 BOM 之外的中文", "utf-8"));
+    let (t, enc) = decode_text(&[0xD6, 0xD0, 0xCE, 0xC4]).unwrap();
+    assert_eq!((t.as_str(), enc), ("中文", "gbk"));
 }
 
 #[test]
@@ -359,12 +465,20 @@ fn clamp_size_fits_current_work_area() {
 }
 
 #[test]
-fn pick_open_path_accepts_only_existing_md_or_dir() {
+fn pick_open_path_accepts_only_existing_openable_or_dir() {
     let root = tmp_dir("argv");
     let md = root.join("笔记.md");
     fs::write(&md, "# a").unwrap();
     let txt = root.join("readme.txt");
     fs::write(&txt, "x").unwrap();
+    let py = root.join("main.py");
+    fs::write(&py, "print(1)").unwrap();
+    let zip = root.join("pack.zip");
+    fs::write(&zip, b"PK").unwrap();
+    let png = root.join("logo.png");
+    fs::write(&png, b"\x89PNG\r\n\x1a\n").unwrap();
+    let svg = root.join("icon.svg");
+    fs::write(&svg, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
     let sub = root.join("子目录");
     fs::create_dir_all(&sub).unwrap();
     let missing = root.join("不存在.md");
@@ -372,21 +486,27 @@ fn pick_open_path_accepts_only_existing_md_or_dir() {
     let s = |p: &PathBuf| p.to_string_lossy().into_owned();
     // 期望值也要按函数的行为取正斜杠——它统一转换后再返回
     let norm = |p: &PathBuf| s(p).replace('\\', "/");
-    let (md_n, sub_n) = (norm(&md), norm(&sub));
+    let (md_n, sub_n, png_n, svg_n) = (norm(&md), norm(&sub), norm(&png), norm(&svg));
+    let (txt_n, py_n) = (norm(&txt), norm(&py));
 
-    // 只认这两种：真实存在的 .md、真实存在的目录
+    // 认这几种：真实存在的 .md、真实存在的目录、真实存在的图片、真实存在的代码 / 纯文本
     assert_eq!(pick_open_path(vec![s(&md)]).as_deref(), Some(md_n.as_str()));
     assert_eq!(pick_open_path(vec![s(&sub)]).as_deref(), Some(sub_n.as_str()));
+    assert_eq!(pick_open_path(vec![s(&png)]).as_deref(), Some(png_n.as_str()));
+    assert_eq!(pick_open_path(vec![s(&svg)]).as_deref(), Some(svg_n.as_str()));
+    assert_eq!(pick_open_path(vec![s(&txt)]).as_deref(), Some(txt_n.as_str()));
+    assert_eq!(pick_open_path(vec![s(&py)]).as_deref(), Some(py_n.as_str()));
 
-    // 反例：不存在的文件、非 md 文件、开关参数、空列表
+    // 反例：不存在的文件、**未列入**的类型（.zip 不在 CODE_EXTS 里）、开关参数、空列表
     assert_eq!(pick_open_path(vec![s(&missing)]), None);
-    assert_eq!(pick_open_path(vec![s(&txt)]), None);
+    assert_eq!(pick_open_path(vec![s(&zip)]), None);
     assert_eq!(pick_open_path(vec!["--flag".to_string()]), None);
     assert_eq!(pick_open_path(Vec::<String>::new()), None);
 
-    // 混合参数：跳过 exe 自身（真实存在但不是 .md）与开关，取第一个有效路径
+    // 混合参数：跳过 exe 自身（真实存在但打不开）与开关，取第一个有效路径。
+    // 中间项用 .zip（未列入的类型）——.txt 现在已可打开，不能再当「打不开」的样本。
     let exe = std::env::current_exe().unwrap();
-    let mixed = vec![s(&exe), "--x".to_string(), s(&txt), s(&md)];
+    let mixed = vec![s(&exe), "--x".to_string(), s(&zip), s(&md)];
     assert_eq!(pick_open_path(mixed).as_deref(), Some(md_n.as_str()));
 
     // 反斜杠统一成正斜杠（前端其余入口都用正斜杠）
@@ -440,4 +560,11 @@ fn tray_menu_clamps_inside_work_area_at_high_dpi() {
     assert!(y >= 0.0, "y 越出上边界: {y}");
     assert!(x + mw <= 1920.0, "x 越出右边界: {x}+{mw}");
     assert!(y + mh <= 1080.0, "y 越出下边界: {y}+{mh}");
+}
+
+#[test]
+fn dev_gate_matches_build_profile() {
+    // 「缓存目录」入口只在开发构建出现：is_dev 与 open_cache_dir 的 debug_assertions
+    // 闸门必须同源，否则会出现前端显示了入口、点下去却被后端拒绝（或正式包冒出入口）。
+    assert_eq!(is_dev(), cfg!(debug_assertions));
 }

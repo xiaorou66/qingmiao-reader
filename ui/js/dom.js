@@ -1,6 +1,8 @@
 // 共享 DOM 小工具：选择器、HTML 转义、图标、轻提示、确认框、错误条、路径与体积格式化。
 // 单独成文件是为了让 tree / tabs / render / refresh 之间不产生循环依赖。
 
+import { officeLabel } from './filetypes.js';
+
 // 没有 document 时返回 null（Node 里跑纯逻辑测试会走到这里），
 // 让 toast / 面板这类纯 UI 副作用在无 DOM 环境下安静跳过，而不是整段崩掉。
 export const $ = (sel) => (typeof document === 'undefined' ? null : document.querySelector(sel));
@@ -139,6 +141,21 @@ export function confirmDialog(text, opts = {}) {
       if (act) return done(act.dataset.act === 'ok');
       if (e.target === m) done(false);
     };
+  });
+}
+
+/**
+ * 办公文档专用提示：不按普通「不支持」一刀切，说明轻瞄不解析办公排版，
+ * 并引导用办公软件打开。所有入口（目录树 / 拖入 / 路径框 / 对话框 / 第二实例）
+ * 共用这一份文案，避免各写各的。
+ */
+export function officeDialog(path) {
+  // 类别取自扩展名分组（Word 文档 / 表格文档 / …）；拿不到类别时退回「办公文档」兜底
+  const label = officeLabel(path) || '办公文档';
+  const name = baseName(path);
+  return confirmDialog(`「${name}」是${label}，建议用 WPS Office 或 Microsoft Office 查看。`, {
+    okText: '知道了',
+    subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频，不解析 Word / Excel / PPT / PDF 的版式、字体和表格。',
   });
 }
 

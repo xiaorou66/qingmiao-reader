@@ -1,15 +1,17 @@
-// 全目录检索（PRD 4.7 扩展）：在当前文件夹的所有 Markdown 里找一个词。
+// 全目录检索（PRD 4.7 扩展）：在当前文件夹的所有文档里找一个词。
 //
 // 为什么单独做一层：文档内搜索只能看「已经打开的这一份」，而笔记库最常见的用法是
 // 「我记得写过这个，但忘了在哪篇」。目录树筛选只能搜文件名，搜不到正文。
 //
 // 边界（明确写死，避免误以为能当全文索引）：
-//  - 只搜当前 root 下的 md，最多 300 份、单文件 2MB、命中上限 500 处；
+//  - 只搜当前 root 下的 Markdown 与代码 / 配置 / 纯文本（图片不搜），最多 300 份、
+//    单文件 2MB、命中上限 500 处；名额不够时 **Markdown 优先**，代码只吃剩余；
 //  - 每份文档最多列 3 段上下文，点到即打开该文档并进入文档内搜索；
 //  - 不做索引、不缓存结果——文件随时被外部改动，缓存只会给出过时答案。
 
 import { state } from './state.js';
 import { readText } from './ipc.js';
+import { isText, isMarkdown } from './filetypes.js';
 import { openTab, findTab } from './tabs.js';
 import { openSearch } from './search.js';
 import { $, esc, baseName, toast, relDirName } from './dom.js';
@@ -77,12 +79,12 @@ function renderResults() {
     `<svg class="ico"><use href="#i-close"/></svg></button>`;
   const head = running
     ? `<div class="fs-head"><span>正在检索… 已找到 ${total} 处</span></div>`
-    : `<div class="fs-head"><span>在 ${results.length} 份文档中找到 ${total} 处「${esc(query)}」${total >= MAX_MATCHES ? '（已达上限）' : ''}</span></div>`;
+    : `<div class="fs-head"><span>在 ${results.length} 份文件中找到 ${total} 处「${esc(query)}」${total >= MAX_MATCHES ? '（已达上限）' : ''}</span></div>`;
 
   if (!results.length) {
     box.innerHTML = closeBtn + '<div class="fs-scroll">' + head + (running
       ? '<div class="fs-empty">检索中…</div>'
-      : '<div class="fs-empty">没有找到。检索范围：当前文件夹下的 .md，最多 300 份 / 单份 2MB。</div>') + '</div>';
+      : '<div class="fs-empty">没有找到。检索范围：当前文件夹下的 Markdown 与代码 / 配置 / 纯文本，最多 300 份（名额不足时 Markdown 优先）/ 单份 2MB。</div>') + '</div>';
     return;
   }
 
@@ -153,9 +155,19 @@ export async function runFolderSearch(q) {
   box.hidden = false;
   renderResults();
 
+  // 搜 markdown + 代码 / 配置 / 纯文本（isText）；图片里没有可搜文本，不进范围。
+  //
+  // 排序：**Markdown 优先**，其次才是代码 / 配置 / 纯文本，组内按 rel。
+  //
+  // 为什么必须分组：MAX_FILES 是「取前 300 份」，而候选是按 rel 排序的。范围只有 md 时
+  // 这个顺序没问题；纳入代码后，lib/ 这类目录里几百个 .py 会把 notes/ 下的 .md 整个挤出
+  // 前 300 份——实测 500 个 .py + 40 份 .md 的目录里 md 一份都搜不到，而面板只会提示
+  // 「只检索了前 300 份」，用户想不到 md 被完全跳过了。
+  // md 优先保证「改动前能搜到的 md，改动后一定还搜得到」；代码只吃剩余名额。
+  const rank = (e) => (isMarkdown(e.path) ? 0 : 1);
   const all = state.entries
-    .filter((e) => /\.(md|markdown)$/i.test(e.path))
-    .sort((a, b) => String(a.rel).localeCompare(String(b.rel), 'zh-CN'));
+    .filter((e) => isText(e.path))
+    .sort((a, b) => rank(a) - rank(b) || String(a.rel).localeCompare(String(b.rel), 'zh-CN'));
   const files = all.slice(0, MAX_FILES);
   let done = 0;
   let hitsTotal = 0;
@@ -202,8 +214,17 @@ export async function runFolderSearch(q) {
   if (truncated) {
     const box2 = panel();
     if (box2) {
+      // 截断提示必须说清「漏掉的是哪一类」。分组之后前 300 份不再等于「前 300 个路径」，
+      // 沿用旧文案会让用户以为只是后面的目录没搜到，看不出 md 可能也被切掉了。
+      const mdAll = all.filter((e) => isMarkdown(e.path)).length;
+      const mdDone = files.filter((e) => isMarkdown(e.path)).length;
+      const codeAll = all.length - mdAll;
+      const codeDone = files.length - mdDone;
+      const cut = mdDone < mdAll
+        ? `Markdown 检索了 ${mdDone}/${mdAll} 份，代码 / 配置 / 纯文本检索了 ${codeDone}/${codeAll} 份`
+        : `Markdown 已全部检索；代码 / 配置 / 纯文本检索了 ${codeDone}/${codeAll} 份`;
       box2.insertAdjacentHTML('beforeend',
-        `<div class="fs-empty">本目录有 ${all.length} 份文档，只检索了前 ${MAX_FILES} 份。</div>`);
+        `<div class="fs-empty">本目录共 ${all.length} 份可搜文件，只检索了前 ${MAX_FILES} 份（${cut}）。</div>`);
     }
   }
   return true;
@@ -226,7 +247,7 @@ function syncFolderBtn() {
   const box = panel();
   btn.classList.toggle('is-on', !!box && !box.hidden);
   btn.disabled = !state.session.root;
-  btn.title = state.session.root ? '在当前文件夹的所有文档中查找' : '请先打开文件夹';
+  btn.title = state.session.root ? '在当前文件夹的所有文件中查找' : '请先打开文件夹';
 }
 
 export function initFolderSearch() {

@@ -7,7 +7,8 @@
 // 不在这里 import app.js（会成环）：由调用方传回调进来。
 
 import { fileStat, errKind, errText } from './ipc.js';
-import { toast, toFwdPath, dirName } from './dom.js';
+import { toast, officeDialog, toFwdPath, dirName } from './dom.js';
+import { isOpenable, isOffice } from './filetypes.js';
 
 const EV = window.__TAURI__ && window.__TAURI__.event ? window.__TAURI__.event : null;
 
@@ -27,22 +28,24 @@ export async function initDragDrop(h) {
     const list = (paths || []).map(toFwdPath).filter(Boolean);
     if (!list.length) return;
     if (list.length > 1) {
-      toast('一次只能拖入一个文件夹或一份 Markdown 文档', 'warn');
+      toast('一次只能拖入一个文件夹或一份文件', 'warn');
       return;
     }
 
     const p = list[0];
-    // 扩展名与后端 MD_EXTS / 文件关联保持一致：.md 与 .markdown 都算
-    if (/\.(md|markdown)$/i.test(p)) {
+    // Markdown、代码 / 配置与图片都算可打开（与目录树灰显判定同一份口径）；
+    // 后端仍只按 MD_EXTS 决定文件关联，但拖入不受它限制。
+    if (isOpenable(p)) {
       await h.onFile(p, dirName(p));
       return;
     }
 
-    // 不带 Markdown 后缀：区分「文件夹」与「别的文件」。
+    // 不带受支持后缀：区分「文件夹」与「别的文件」。
     // 复用 file_stat——它对目录返回 kind = 'not_a_file'，不需要新增命令。
     try {
       await fileStat(p);
-      toast('只能拖入文件夹或 .md / .markdown 文件', 'warn');
+      if (isOffice(p)) await officeDialog(p);
+      else toast('不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频', 'warn');
     } catch (e) {
       if (errKind(e) === 'not_a_file') {
         await h.onFolder(p);

@@ -4,6 +4,7 @@
 import { state, saveState } from './state.js';
 import { $, esc } from './dom.js';
 import { scrollToAnchor } from './anchorscroll.js';
+import { isImage, isMedia, isCode } from './filetypes.js';
 
 let observer = null;
 
@@ -85,15 +86,26 @@ export function setOutline(v) {
   saveState();
 }
 
-/** 大纲是「当前文档」的导航：无活动文档时一律隐藏，但保留开关值供下次打开恢复。 */
+/**
+ * 大纲是「当前文档」的导航：无活动文档、当前是图片或代码文件时一律隐藏。
+ *
+ * 图片 / 代码下强制隐藏但**不改 `state.settings.outline`**：那是个人的长期偏好，
+ * 打开一张图或一个脚本不该把它改掉——切回文档时用户原来的开关状态必须原样恢复。
+ * 按钮在这两种标签下置灰，按了没意义（都没有标题可导航）。
+ */
 export function applyOutline() {
   const box = $('#outline');
   const btn = $('#btn-outline');
-  if (box) box.hidden = !state.settings.outline || !state.session.active;
-  if (btn && !state.session.active) {
+  const active = state.session.active;
+  const onImage = !!active && isImage(active);
+  const onMedia = !!active && isMedia(active);
+  const onCode = !!active && isCode(active);
+  const noOutline = onImage || onMedia || onCode;
+  if (box) box.hidden = !state.settings.outline || !active || noOutline;
+  if (btn && (!active || noOutline)) {
     btn.disabled = true;
     btn.classList.add('is-off');
-    btn.title = '请先打开一份文档';
+    btn.title = onImage ? '图片没有大纲' : onMedia ? '音视频没有大纲' : onCode ? '代码文件没有大纲' : '请先打开一份文件';
   }
 }
 

@@ -145,13 +145,58 @@ const TABLE = makeSingleTableMarkdown({ bytes: 3.8 * 1024 * 1024, seed: 5 }).tex
 const HUGE_SIZE = 9 * 1024 * 1024;
 
 const E2E_ROOT = 'C:\\e2e';
+
+// 代码 / 配置夹具（第 4 步）。故意写成 CRLF：Windows 上的文件读出来带 \r，
+// 在 <pre> 里会占位，与按 \n 计数的行号列错位——渲染时要归一。
+const PY = [
+  '# 这是注释，不是标题',
+  'import os',
+  '',
+  'def main():',
+  '    print("<div>不是 HTML</div>")',
+  '',
+  'main()',
+  // 跨行的多行字符串：拆行时未闭合的 span 必须行尾闭合、行首重开，否则后面的行会整片串色
+  'MSG = """',
+  '跨行字符串第二行',
+  '"""',
+  'print(MSG)',
+  // 超长行（3000 字符、无空格、无换行）：验证代码视图会软换行，而不是被截断且滚动条远在文末
+  'LONG = "' + 'q'.repeat(3000) + '"',
+].join('\r\n');
+const PY_LINES = PY.split('\n').length;
+const JSON_TEXT = '{\n  "name": "轻瞄",\n  "tags": ["a", "b"]\n}\n';
+const SH_TEXT = '#!/usr/bin/env bash\necho "hello"\n';
+const TXT_TEXT = '纯文本第一行\r\n第二行\n';
+// 正文里的本地音视频链接：点击后应开媒体标签（此前被「已拦截链接」拦掉）
+const MD_LINK = '# 链接视频\n\n[本地视频](clip.mp4)\n';
+// 正文内嵌媒体：一个 >20MB、一个 ≤20MB，用来验回落上限与媒体标签同口径
+const MD_MEDIA = '# 内嵌媒体\n\n<video controls src="big/huge.mp4"></video>\n\n<video controls src="clip.mp4"></video>\n';
+// 超过代码视图的单块高亮阈值（512KB）：应退化成纯文本（仍带行号与复制按钮），不能卡死
+const PY_BIG = '# big\n' + 'x = 1\n'.repeat(110 * 1024);
+
 const FILES = {
   [`${E2E_ROOT}\\readme.md`]: README,
   [`${E2E_ROOT}\\sub\\笔记.md`]: NOTE,
   [`${E2E_ROOT}\\big.md`]: BIG,
   [`${E2E_ROOT}\\many.md`]: MANY,
   [`${E2E_ROOT}\\table.md`]: TABLE,
+  [`${E2E_ROOT}\\script.py`]: PY,
+  [`${E2E_ROOT}\\config.json`]: JSON_TEXT,
+  [`${E2E_ROOT}\\scripts\\build.sh`]: SH_TEXT,
+  [`${E2E_ROOT}\\notes.txt`]: TXT_TEXT,
+  [`${E2E_ROOT}\\huge.py`]: PY_BIG,
+  [`${E2E_ROOT}\\linked.md`]: MD_LINK,
+  [`${E2E_ROOT}\\inline-media.md`]: MD_MEDIA,
 };
+
+// 内置帮助页夹具：直接读真实的 src-tauri/resources/help/*.md（与线上同一份），
+// mock 的 help_dir 指到这个目录。图片走 mock 的 image_src，并记录请求路径供断言校验解析结果。
+const HELP_DIR = `${E2E_ROOT}\\__help__`;
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+for (const f of ['about.md', 'guide.md', 'release.md', 'disclaimer.md']) {
+  FILES[`${HELP_DIR}\\${f}`] = fs.readFileSync(path.join(ROOT, 'src-tauri/resources/help', f), 'utf8');
+}
 
 const SCAN = {
   truncated: false,
@@ -163,8 +208,47 @@ const SCAN = {
     { path: `${E2E_ROOT}\\huge.md`, rel: 'huge.md', size: HUGE_SIZE, mtime: 1765000000000 },
     { path: `${E2E_ROOT}\\table.md`, rel: 'table.md', size: TABLE.length, mtime: 1765000000000 },
     { path: `${E2E_ROOT}\\sub\\笔记.md`, rel: 'sub/笔记.md', size: NOTE.length, mtime: 1765000000000 },
+    // 代码 / 配置 / 纯文本：第 4 步起可打开（走代码视图，不再灰显）
+    { path: `${E2E_ROOT}\\script.py`, rel: 'script.py', size: PY.length, mtime: 1765000000000 },
+    { path: `${E2E_ROOT}\\config.json`, rel: 'config.json', size: JSON_TEXT.length, mtime: 1765000000000 },
+    { path: `${E2E_ROOT}\\notes.txt`, rel: 'notes.txt', size: TXT_TEXT.length, mtime: 1765000000000 },
+    { path: `${E2E_ROOT}\\huge.py`, rel: 'huge.py', size: PY_BIG.length, mtime: 1765000000000 },
+    // 仍然打不开的类型：灰显样本（未知扩展名不做文本兜底）
+    { path: `${E2E_ROOT}\\pack.zip`, rel: 'pack.zip', size: 12, mtime: 1765000000000 },
+    // 办公文档：灰显，但双击 / 拖入等入口走专用提示层
+    { path: `${E2E_ROOT}\\report.docx`, rel: 'report.docx', size: 1200, mtime: 1765000000000 },
+    { path: `${E2E_ROOT}\\logo.png`, rel: 'logo.png', size: 40, mtime: 1765000000000 },
+    // 同目录的兄弟图片：验证翻页序列（按文件名排序 banner < icon < logo）
+    { path: `${E2E_ROOT}\\banner.png`, rel: 'banner.png', size: 41, mtime: 1765000000000 },
+    { path: `${E2E_ROOT}\\icon.svg`, rel: 'icon.svg', size: 42, mtime: 1765000000000 },
+    // 另一个目录的图片：验证「每目录一个图片标签」，跨目录各开各的
+    { path: `${E2E_ROOT}\\assets\\shot.png`, rel: 'assets/shot.png', size: 43, mtime: 1765000000000 },
+    // 只有非 md 的子目录：用来验证 (0) 计数与「空目录不显示计数」的区别。
+    // 第 4 步后 build.sh 可打开，这个目录不再是「全灰显」——全灰显目录另开 legacy/。
+    { path: `${E2E_ROOT}\\scripts\\build.sh`, rel: 'scripts/build.sh', size: SH_TEXT.length, mtime: 1765000000000 },
+    { path: `${E2E_ROOT}\\legacy\\old.zip`, rel: 'legacy/old.zip', size: 12, mtime: 1765000000000 },
   ],
 };
+
+// 媒体夹具：不进 SCAN（目录树可见文件数有精确断言 14/13，加进来会连带改一堆计数），
+// 只给 mock 的 file_stat / media_src / read_media 命中。每个目录一份，用来验「同目录复用」与「上限 5」。
+const MEDIA_FIXTURES = [
+  { path: `${E2E_ROOT}\\clip.mp4`, size: 1024, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\voice.mp3`, size: 2048, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\assets\\shot.mp4`, size: 4096, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\sub\\s1.mp3`, size: 1500, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d1\\v1.mp4`, size: 1600, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d1\\v1b.mp4`, size: 1700, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d2\\a2.flac`, size: 1800, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d3\\v3.webm`, size: 1900, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d4\\x.m4a`, size: 2000, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\big\\huge.mp4`, size: 25 * 1024 * 1024, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\big\\over.mp4`, size: 201 * 1024 * 1024, mtime: 1765000000000 },
+];
+
+// 极短但真的能解码的 WAV（8kHz 单声道 16bit，20ms 440Hz）：给 <video>/<audio> 一个有效源，
+// 避免 mock 返回不可解码数据时异步触发 error 回落，把「正常路径」测成错误态。
+const WAV = 'data:audio/wav;base64,UklGRmQBAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YUABAAAAAOAP4R1YKAsuTC4TKf8eQRF4AYTxRuNt2EHSf9E81urfY+0P/RMNjRvEJmYtqi5pKiUh9RNpBFj0p+UU2v3SONH71NXdueoh+jkKHRkJJZQs2i6VKykjlRZVBzj3JOji2+bTINHm0+LbJOg491UHlRYpI5Ur2i6ULAklHRk5CiH6uerV3fvUONH90hTap+VY9GkE9RMlIWkqqi5mLcQmjRsTDQ/9Y+3q3zzWf9FB0m3YRuOE8XgBQRH/HhMpTC4LLlgo4R3gDwAAIPAf4qjX9dG00e3WAeG/7oj+fA66HJMnvy2BLsQpFiCdEvEC7fJz5DzZmtJW0ZfV294L7Jf7qAtZGuwlAy3ILgUrKyJHFd8Fx/Xj5vfabNMm0WvU19xr6av4yAjcFx4kGizgLhosHiTcF8gIq/hr6dfca9Qm0Q==';
 
 // 1x1 透明 PNG：够让 <img> 变成 data URL，不必真的读文件
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+A6HqAAAAAElFTkSuQmCC';
@@ -243,7 +327,7 @@ async function waitDebugPort(port, timeoutMs = 20000) {
 
 /* ── 极简 CDP 客户端 ────────────────────────────────────── */
 
-/** 单条 CDP 命令的超时。取值比 cdp.js 的 20s 宽松：e2e 里有整页渲染 / 大文档的
+/** 单条 CDP 命令的超时取 30s：e2e 里有整页渲染 / 大文档的
  *  Runtime.evaluate，重活集中在少数几条上，卡太死会误报失败。 */
 const CDP_TIMEOUT_MS = 30000;
 
@@ -303,7 +387,12 @@ function mockScript() {
   const FILES = ${JSON.stringify(FILES)};
   const SCAN = ${JSON.stringify(SCAN)};
   const ROOT = ${JSON.stringify(E2E_ROOT)};
+  const HELP_DIR = ${JSON.stringify(HELP_DIR)};
   const PNG = ${JSON.stringify(PNG)};
+  const WAV = ${JSON.stringify(WAV)};
+  const MEDIA = ${JSON.stringify(MEDIA_FIXTURES)};
+  window.__E2E_MEDIA_FIXTURES__ = MEDIA;
+  const mediaHit = (p) => MEDIA.find((e) => KEY(e.path) === KEY(p));
   const bytes = (s) => new TextEncoder().encode(s).length;
 
   // 夹具的键是 Windows 原生写法，而真后端走 PathBuf，\ 与 / 两种都收。
@@ -349,27 +438,62 @@ function mockScript() {
     switch (cmd) {
       case 'read_state': return {};
       case 'write_state': return null;
+      case 'help_dir': return HELP_DIR;
+      // 默认按开发构建（npm start）返回 true；用例可置 false 模拟正式包
+      case 'is_dev': return window.__E2E_IS_DEV__ !== false;
+      case 'open_cache_dir': {
+        window.__E2E_CACHE_OPEN__ = (window.__E2E_CACHE_OPEN__ || 0) + 1;
+        return 'C:/e2e/appdata';
+      }
       case 'take_startup_path': return null;
       case 'scan_dir': {
+        // 加载态测试：故意让这一轮扫描慢下来，好在中途断言左树确实换成了加载态。
+        // 只在显式设了延迟时生效，其余用例的时序不受影响。
+        // 放在失败判定**之前**：失败路径也要能先出加载态再收尾（否则断言不到「失败时还原」）。
+        if (window.__E2E_SCAN_DELAY_MS__) {
+          await new Promise((r) => setTimeout(r, window.__E2E_SCAN_DELAY_MS__));
+        }
         // 失效收藏测试：临时把指定目录模拟成不存在，验证前端只提示、不替用户删收藏
         const root = args && args.req && args.req.root;
         if (window.__E2E_SCAN_FAIL_PATHS__ && window.__E2E_SCAN_FAIL_PATHS__.includes(KEY(root))) {
           fail('not_found', '模拟：目录不存在 ' + root);
         }
+        // 展开态测试：按根目录换一份扫描结果（要构造「非 md 文件名排序更靠前、且在别的子目录」的样本），
+        // 否则默认夹具里排第一的永远是根目录下的文件，验不到 revealFirstEntry 的筛选。
+        const ov = window.__E2E_SCAN_OVERRIDE__ && window.__E2E_SCAN_OVERRIDE__[KEY(root)];
+        if (ov) return ov;
         return SCAN;
       }
       case 'read_text': {
         const p = args && args.req && args.req.path;
+        // 合成文本：全目录查找的「300 份名额」用例要造 500+ 份文件，
+        // 塞进 FILES 会污染其它用例，所以单独挂一张临时表，用完即清。
+        const synth = window.__E2E_SYNTH_TEXT__ ? window.__E2E_SYNTH_TEXT__[KEY(p)] : undefined;
+        if (synth !== undefined) {
+          // 记下读过哪些合成路径：断言「名额怎么分」必须看真实读盘顺序，
+          // 只看结果面板会漏掉「读了但没命中」的那部分。
+          (window.__E2E_SYNTH_READ__ ||= []).push(p);
+          return { text: synth, encoding: 'utf8', size: bytes(synth), mtime: mtimeOf(p) };
+        }
         const text = BY_KEY[KEY(p)];
         if (text === undefined) fail('not_found', '模拟：没有这个文件 ' + p);
-        return { text, encoding: 'utf8', size: bytes(text), mtime: mtimeOf(p) };
+        // 编码名可被测试覆写：UTF-16 的提示分支要真跑一次，不能只靠后端单测。
+        const enc = (window.__E2E_SYNTH_ENC__ && window.__E2E_SYNTH_ENC__[KEY(p)]) || 'utf8';
+        return { text, encoding: enc, size: bytes(text), mtime: mtimeOf(p) };
       }
       case 'image_src': {
         // 协议登记：返回可加载的 data URL 模拟协议路径——真机由 imagesrc 协议按字节读，
         // 不在 JS 侧生成 base64。计数器用来断言「协议被优先调用、read_image 降级未触发」。
         window.__E2E_IMG_PROTOCOL_CALLS__ = (window.__E2E_IMG_PROTOCOL_CALLS__ || 0) + 1;
-        if (window.__E2E_IMG_FAIL_PROTOCOL__) fail('unsupported', '模拟：imagesrc 协议不可用');
-        return PNG;
+        if (window.__E2E_IMG_FAIL_PROTOCOL__ || window.__E2E_IMG_FAIL_ALL__) {
+          fail('unsupported', '模拟：imagesrc 协议不可用');
+        }
+        // 默认夹具是 1×1 的 png，验「大图默认自适应」必须能换一张更大的图。
+        // 键走 KEY() 归一，与其它 mock 分支同一口径。
+        const ip = args && args.req && args.req.path;
+        (window.__E2E_IMG_PATHS__ ||= []).push(String(ip || ''));
+        const custom = window.__E2E_IMG_SRC__ && window.__E2E_IMG_SRC__[KEY(ip)];
+        return custom || PNG;
       }
       case 'read_image': {
         // 降级通道：正常路径不该走到这里；若走到，仍要确认排队（上限 6）
@@ -378,29 +502,56 @@ function mockScript() {
         window.__E2E_IMG_MAX__ = Math.max(window.__E2E_IMG_MAX__ || 0, window.__E2E_IMG_INFLIGHT__);
         await new Promise((r) => setTimeout(r, 12));
         window.__E2E_IMG_INFLIGHT__ -= 1;
+        // 两条通道都失败：模拟「图片真的读不出来」，用来验查看器的错误态
+        if (window.__E2E_IMG_FAIL_ALL__) fail('unsupported', '模拟：图片损坏或格式不受支持');
         return PNG;
       }
-      case 'read_media': fail('unsupported', '模拟：不支持媒体');
+      case 'media_src': {
+        window.__E2E_MEDIA_SRC_CALLS__ = (window.__E2E_MEDIA_SRC_CALLS__ || 0) + 1;
+        const p = args && args.req && args.req.path;
+        if (!mediaHit(p)) fail('not_found', '模拟：没有这个媒体文件 ' + p);
+        if (window.__E2E_MEDIA_FAIL_PROTOCOL__) fail('unsupported', '模拟：mediasrc 协议不可用');
+        if (window.__E2E_MEDIA_BAD_SRC__) return 'data:video/mp4;base64,AAAA';
+        return WAV;
+      }
+      case 'read_media': {
+        window.__E2E_MEDIA_FALLBACK_CALLS__ = (window.__E2E_MEDIA_FALLBACK_CALLS__ || 0) + 1;
+        const p = args && args.req && args.req.path;
+        if (!mediaHit(p)) fail('not_found', '模拟：没有这个媒体文件 ' + p);
+        if (window.__E2E_MEDIA_FAIL_ALL__) fail('unsupported', '模拟：媒体损坏或格式不受支持');
+        return WAV;
+      }
       case 'file_stat': {
         const p = args && args.req && args.req.path;
         // >8MB 拒绝夹具：只给大小，不放真实内容（测试会断言没走到 read_text）
         if (KEY(p) === 'c:/e2e/huge.md') return { size: 9 * 1024 * 1024, mtime: mtimeOf(p) };
         const text = BY_KEY[KEY(p)];
+        if (text !== undefined) return { size: bytes(text), mtime: mtimeOf(p) };
+        // 非文本文件（图片等）不在 FILES 里，但真后端对它们一样能取到元数据。
+        // 只认 SCAN 里登记过的：否则 mock 比真后端更宽，测试会通过而真机报 not_found。
+        const hit = SCAN.entries.find((e) => KEY(e.path) === KEY(p));
+        if (hit) return { size: hit.size, mtime: hit.mtime };
+        const mhit = mediaHit(p);
+        if (mhit) return { size: mhit.size, mtime: mhit.mtime };
         // 必须像真后端一样报错：真后端取不到元数据会返回 not_found，
         // 而「返回 size=0 的成功」会让前端以为文件变成了空文件，永远走不到改名认领那条路。
-        if (text === undefined) fail('not_found', '模拟：没有这个文件 ' + p);
-        return { size: bytes(text), mtime: mtimeOf(p) };
+        fail('not_found', '模拟：没有这个文件 ' + p);
       }
       case 'watch_file':
       case 'unwatch_file':
-      case 'open_log_dir':
         return null;
       case 'write_log': {
         const r = args && args.req;
         window.__E2E_LOGS__.push({ level: r.level, module: r.module, message: r.message });
         return null;
       }
-      case 'plugin:dialog|open': return ROOT;
+      case 'plugin:dialog|open': {
+        // 记录每次对话框调用的入参（过滤器顺序是本次要验的东西）；
+        // __E2E_DIALOG_RETURN__ 用来模拟「用户在对话框里手打了一个不支持的文件名」。
+        window.__E2E_DIALOG_ARGS__ = window.__E2E_DIALOG_ARGS__ || [];
+        window.__E2E_DIALOG_ARGS__.push(args);
+        return window.__E2E_DIALOG_RETURN__ !== undefined ? window.__E2E_DIALOG_RETURN__ : ROOT;
+      }
       case 'plugin:opener|open_url': return null;
       default: return null;
     }
@@ -408,7 +559,16 @@ function mockScript() {
 
   window.__TAURI__ = {
     core: { invoke },
-    event: { listen: async () => () => {}, emit: async () => {} },
+    event: {
+      // 记录监听器而不是直接丢弃：第二实例转发（open-path）与拖入（tauri://drag-drop）
+      // 必须能真实触发，否则这两条入口的「不支持」文案永远测不到——只测对话框与目录树
+      // 等于漏掉一半闸门。返回空退订函数，与真实 listen 的形状保持一致。
+      listen: async (name, fn) => {
+        ((window.__E2E_LISTENERS__ ||= {})[name] ||= []).push(fn);
+        return () => {};
+      },
+      emit: async () => {},
+    },
     dialog: {},
     opener: {},
   };
@@ -502,6 +662,51 @@ async function main() {
     console.log('\n[冷启动]');
     await waitFor(`document.querySelector('#empty') && !document.querySelector('#empty').hidden`, '空状态出现');
     ok(await evaluate(`!document.querySelector('#empty').hidden`), '无会话时显示空状态');
+    // 空状态说明：单块两行（AI 定位语 + 格式清单，中间一个 <br>）。
+    // 按子节点拆行而不是切 innerHTML 字符串：浏览器回读 innerHTML 时会把源码写法重新序列化，
+    // 字符串切分写法会跟着源码的 <br> / <br/> 写法变脆。
+    // 之前完全没有断言——文案被改回旧口径（含 Skill、缺空格）或拆回两个 .empty-hint 都不会变红。
+    eq(
+      await evaluate(`
+        (() => {
+          const hints = [...document.querySelectorAll('#empty .empty-hint')];
+          const lines = hints.flatMap((n) => {
+            const out = [];
+            let buf = '';
+            for (const c of n.childNodes) {
+              if (c.nodeType === 3) { buf += c.nodeValue; continue; }
+              out.push(buf.trim());
+              buf = '';
+            }
+            out.push(buf.trim());
+            return out.filter((t) => t);
+          });
+          const all = lines.join(' | ');
+          const sub = document.querySelector('#empty .empty-sub');
+          const cs = hints[0] ? getComputedStyle(hints[0]) : null;
+          return {
+            sub: sub ? sub.textContent : null,
+            blocks: hints.length,
+            lines,
+            hasSkill: /Skill/i.test(all),
+            fontSize: cs ? cs.fontSize : null,
+            lineHeight: cs ? cs.lineHeight : null,
+          };
+        })()
+      `),
+      {
+        sub: '轻瞄一眼，只看不写...',
+        blocks: 1,
+        lines: [
+          '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频',
+          '支持查看 md / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件',
+        ],
+        hasSkill: false,
+        fontSize: '14px',
+        lineHeight: '28px',
+      },
+      '空状态副标题与单块两行说明文案精确匹配，说明字号 14px / 行高 2（28px）',
+    );
     ok(await evaluate(`document.querySelector('#btn-search').disabled`), '没有文档时搜索按钮置灰');
     eq(
       await evaluate(`
@@ -510,7 +715,7 @@ async function main() {
           return { disabled: b.disabled, off: b.classList.contains('is-off'), title: b.title };
         })()
       `),
-      { disabled: true, off: true, title: '请先打开一份文档' },
+      { disabled: true, off: true, title: '请先打开一份文件' },
       '没有文档时刷新按钮置灰禁用，提示先打开文档',
     );
     eq(await evaluate(`document.querySelectorAll('#tree [data-file]').length`), 0, '未打开目录时左树为空');
@@ -519,7 +724,10 @@ async function main() {
     console.log('\n[目录树]');
     await evaluate(`document.querySelector('#btn-open').click()`);
     await waitFor(`document.querySelectorAll('#tree [data-file]').length >= 3`, '目录树渲染');
-    eq(await evaluate(`document.querySelectorAll('#tree [data-file]').length`), 6, '树里有 6 份文档（含多图 / 单巨块 / 超大夹具）');
+    // 扫描放开后树里含全部文件；可打开的 = md + 图片 + 代码/配置/纯文本（.zip 与 .docx 仍灰显）。
+    // 此刻 scripts/ assets/ legacy/ 仍折叠，build.sh / shot.png / old.zip 未渲染，所以可见 15 份。
+    eq(await evaluate(`document.querySelectorAll('#tree [data-file]').length`), 15, '树里有 15 份可见文件（三个子目录折叠中；6 md + 3 图片 + 4 代码/文本 + 1 zip + 1 docx）');
+    eq(await evaluate(`document.querySelectorAll('#tree [data-file]:not(.is-dim)').length`), 13, '其中 13 份可打开（6 md + 3 图片 + 4 代码/文本），zip 与 docx 灰显');
     ok(await evaluate(`document.querySelector('#tree').textContent.includes('readme.md')`), '树里显示文件名');
     ok(await evaluate(`document.querySelector('#root-name').value === ${JSON.stringify(E2E_ROOT)}`), '顶栏路径为打开的根目录');
     eq(await evaluate(`getComputedStyle(document.querySelector('#root-name')).fontSize`), '12px', '顶栏路径文字字号为 12px');
@@ -612,7 +820,7 @@ async function main() {
           return { disabled: b.disabled, off: b.classList.contains('is-off'), title: b.title };
         })()
       `),
-      { disabled: false, off: false, title: '刷新当前文档（F5）' },
+      { disabled: false, off: false, title: '刷新当前文件（F5）' },
       '打开真实文档后刷新按钮恢复可用（置灰解除）',
     );
 
@@ -669,6 +877,18 @@ async function main() {
       phFit.got <= phFit.avail + 1,
       `840px 占位块在窄内容区被收住（实测 ${Math.round(phFit.got)} ≤ ${Math.round(phFit.avail)}）`,
     );
+    // 内嵌 iframe（如 B 站播放器）默认带浏览器 2px inset 边框 → #doc iframe 统一 border:0
+    const ifrBorder = await evaluate(`(() => {
+      const doc = document.querySelector('#doc');
+      const f = document.createElement('iframe');
+      f.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+      doc.appendChild(f);
+      const cs = getComputedStyle(f);
+      const w = cs.borderTopWidth + ' ' + cs.borderTopStyle;
+      f.remove();
+      return w;
+    })()`);
+    eq(ifrBorder, '0px none', '正文内嵌 iframe 无边框线（border:0 覆盖浏览器默认边框）');
     // B 组加固：属性级远程引用与协议相对地址（这些都不叫 src，但同样会发请求）。
     // 注意只看「值是不是远程」——#doc 里本来就有 <use href="#i-xxx"> 这类本地 sprite 引用。
     const REMOTE = `(v) => /^(https?:)?\\/\\//i.test(v || '')`;
@@ -1155,7 +1375,7 @@ async function main() {
       '结果里列出命中文件（不在当前标签里的那份）',
     );
     ok(
-      await evaluate(`document.querySelector('#fsearch .fs-head').textContent.includes('份文档')`),
+      await evaluate(`document.querySelector('#fsearch .fs-head').textContent.includes('份文件')`),
       '结果头部说明命中范围与处数',
     );
 
@@ -1501,7 +1721,7 @@ async function main() {
     ok(await evaluate(`document.querySelector('#modal').textContent.includes('超出轻瞄的处理范围')`), '>8MB 提示超出处理范围（8 MB）');
     ok(await evaluate(`document.querySelector('#modal').textContent.includes('Typora')`), '>8MB 提示建议专业工具');
     ok(
-      await evaluate(`(() => { const s = document.querySelector('#modal .modal-sub'); return !!s && s.textContent.includes('轻瞄是一个轻量阅读器'); })()`),
+      await evaluate(`(() => { const s = document.querySelector('#modal .modal-sub'); return !!s && s.textContent.includes('轻瞄是一个轻量阅读器') && s.textContent.includes('Markdown') && !s.textContent.includes('AI Skill'); })()`),
       '>8MB 提示的补充说明走灰色次要文案'
     );
     eq(
@@ -1551,7 +1771,7 @@ async function main() {
       '单巨块：#doc 内显示说明块（标签保留可关闭）'
     );
     ok(
-      await evaluate(`(() => { const s = document.querySelector('#doc .block-note .bn-sub'); if (!s) return false; const cs = getComputedStyle(s); return s.textContent.includes('轻瞄是一个轻量阅读器') && Math.abs(parseFloat(cs.lineHeight) / parseFloat(cs.fontSize) - 1.8) < 0.01 && cs.fontSize === getComputedStyle(s.closest('.block-note')).fontSize; })()`),
+      await evaluate(`(() => { const s = document.querySelector('#doc .block-note .bn-sub'); if (!s) return false; const cs = getComputedStyle(s); return s.textContent.includes('轻瞄是一个轻量阅读器') && s.textContent.includes('Markdown') && !s.textContent.includes('AI Skill') && Math.abs(parseFloat(cs.lineHeight) / parseFloat(cs.fontSize) - 1.8) < 0.01 && cs.fontSize === getComputedStyle(s.closest('.block-note')).fontSize; })()`),
       '单巨块说明块的补充说明为灰色次要文案（行高 1.8、字号与说明块正文一致）'
     );
     eq(
@@ -1786,15 +2006,28 @@ async function main() {
     await evaluate(`document.querySelector('#modal .modal-close').click()`);
     await waitFor(`document.querySelector('#modal').hidden`, '恢复默认确认框关闭');
 
-    // 走真实入口：顶栏帮助 → 浮层只有三个入口 → 关于轻瞄
+    // 走真实入口：顶栏帮助 → 开发态五个入口（四页 + 缓存目录）→ 关于轻瞄
     await evaluate(`document.querySelector('#btn-help').click()`);
     await waitFor(`!document.querySelector('#panel-help').hidden`, '帮助浮层打开');
+    await waitFor(
+      `document.querySelectorAll('#panel-help [data-help]').length === 5`,
+      '开发态帮助浮层五个入口（含缓存目录）',
+    );
     const helpEntries = await evaluate(`
       Array.from(document.querySelectorAll('#panel-help [data-help]')).map((b) => b.dataset.help)
     `);
     ok(
-      Array.isArray(helpEntries) && helpEntries.slice().sort().join(',') === 'about,guide,release',
-      '帮助浮层只有三个入口（帮助中心 / 关于轻瞄 / 更新日志）',
+      Array.isArray(helpEntries) && helpEntries.slice().sort().join(',') === 'about,cache,disclaimer,guide,release',
+      '开发态帮助浮层五个入口（关于轻瞄 / 帮助中心 / 更新日志 / 免责声明 / 缓存目录）',
+    );
+    eq(
+      await evaluate(`(() => {
+        const items = Array.from(document.querySelectorAll('#panel-help [data-help]'));
+        const last = items[items.length - 1];
+        return last ? last.dataset.help + ':' + last.textContent.trim() : '';
+      })()`),
+      'cache:缓存目录',
+      '「缓存目录」排在帮助浮层最后一项',
     );
     // 帮助弹层与主题皮肤弹层的列表内边距一致（帮助改动前 6px、主题 12px，现统一为 12px）
     {
@@ -1812,7 +2045,10 @@ async function main() {
       ok(!pads.help.startsWith('0px') && !pads.help.startsWith('6px'), '帮助弹层内边距已不是旧的 6px');
     }
     await evaluate(`document.querySelector('[data-help="about"]').click()`);
-    await waitFor(`!!document.querySelector('#doc [data-act="open-log-dir"]')`, '关于页渲染完成');
+    await waitFor(
+      `(() => { const im = document.querySelector('#doc img[alt="微信二维码"]'); return !!im && im.getAttribute('src').startsWith('data:image/png'); })()`,
+      '关于页渲染完成（含二维码图片加载）',
+    );
     eq(
       await evaluate(`
         (() => {
@@ -1820,10 +2056,10 @@ async function main() {
           return { disabled: b.disabled, off: b.classList.contains('is-off'), title: b.title };
         })()
       `),
-      { disabled: true, off: true, title: '当前是内置信息页面，没有可刷新的文档' },
-      '停在关于页时刷新按钮置灰禁用，提示内置页无可刷新文档',
+      { disabled: false, off: false, title: '刷新当前页面（F5）' },
+      '停在内置页时刷新按钮可用，悬停提示刷新当前页面',
     );
-    // 内置页（关于/帮助/更新日志）root 为空：全目录查找无意义，按钮须禁用并视觉置灰
+    // 内置页（关于/帮助/更新日志/免责声明）root 为空：全目录查找无意义，按钮须禁用并视觉置灰
     const fbtn = await evaluate(`
       (() => {
         const b = document.querySelector('[data-search="folder"]');
@@ -1840,73 +2076,88 @@ async function main() {
     eq(fbtn.title, '请先打开文件夹', '全目录查找禁用提示为「请先打开文件夹」');
     eq(fbtn.color, fbtn.disabledColor, '全目录查找禁用态视觉置灰（color 同 --text-3）');
     eq(fbtn.cursor, 'default', '全目录查找禁用态光标为 default');
-    ok(
-      await evaluate(`document.querySelector('#doc [data-act="open-log-dir"]').textContent.trim() === '缓存日志目录'`),
-      '关于页有「缓存日志目录」按钮（DOMPurify 保留了 button 与 data-act）',
-    );
-    ok(
-      await evaluate(`getComputedStyle(document.querySelector('#doc .feedback-actions')).justifyContent === 'flex-end'`),
-      '日志入口在关于页右侧对齐',
-    );
-    const qr = await evaluate(`
+    // 关于页的正文来自 resources/help/about.md：二维码是 md 图片语法（相对路径按 md 所在目录解析），
+    // 旧的 CSS 背景占位与页内按钮（日志目录 / 免责声明）已移除
+    const aboutSrc = await evaluate(`
       (() => {
-        const h = Array.from(document.querySelectorAll('#doc h2')).find((x) => x.textContent.trim() === '问题反馈');
-        const el = document.querySelector('#doc .qr-placeholder');
-        if (!h || !el) return null;
-        const cs = getComputedStyle(el);
-        return { bg: cs.backgroundImage, w: cs.width, h: cs.height };
-      })()
-    `);
-    ok(!!qr, '关于页有「问题反馈」小节与微信二维码占位');
-    ok(qr && qr.bg.includes('qingmiao.png') && qr.w === '220px' && qr.h === '220px', '二维码使用内置图片且尺寸 220×220');
-    const beforeLogDir = await evaluate(`window.__E2E_CALLS__.filter((c) => c === 'open_log_dir').length`);
-    await evaluate(`document.querySelector('#doc [data-act="open-log-dir"]').click()`);
-    await waitFor(
-      `window.__E2E_CALLS__.filter((c) => c === 'open_log_dir').length > ${beforeLogDir}`,
-      '点击关于页日志入口',
-    );
-    ok(
-      await evaluate(`window.__E2E_CALLS__.filter((c) => c === 'open_log_dir').length === ${beforeLogDir + 1}`),
-      '点击按钮确实调用了 open_log_dir',
-    );
-
-    // 免责声明入口：与「缓存日志目录」同款按钮、排在它左边、留 8px 间距（无单独标题）
-    const legal = await evaluate(`
-      (() => {
-        const el = document.querySelector('#doc [data-act="open-legal-doc"]');
-        if (!el) return null;
-        const logBtn = document.querySelector('#doc [data-act="open-log-dir"]');
-        const box = el.closest('.feedback-actions');
-        const cs = getComputedStyle(el);
+        const img = document.querySelector('#doc img[alt="微信二维码"]');
+        const paths = (window.__E2E_IMG_PATHS__ || []).map((p) => p.replaceAll('\\\\', '/').toLowerCase());
         return {
-          text: el.textContent.trim(), doc: el.dataset.doc, cls: el.className,
-          sameBtn: !!logBtn && logBtn.className === el.className,
-          leftOfLog: !!logBtn && (el.compareDocumentPosition(logBtn) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-          gap: box ? getComputedStyle(box).gap : '',
-          hasLinkStyle: !!document.querySelector('#doc .legal-links, #doc .legal-link'),
-          border: cs.borderTopWidth,
+          hasImg: !!img,
+          src: img ? img.getAttribute('src') : '',
+          hadCssQr: !!document.querySelector('#doc .qr-placeholder'),
+          hadActs: !!document.querySelector('#doc [data-act="open-log-dir"], #doc [data-act="open-legal-doc"]'),
+          resolved: paths.includes(${JSON.stringify(`${HELP_DIR}\\img\\qingmiao.png`.replaceAll('\\', '/').toLowerCase())}),
         };
       })()
     `);
-    ok(!!legal, '关于页有免责声明入口');
-    ok(legal && legal.text === '免责声明' && legal.doc === 'disclaimer', '入口文案为「免责声明」且传 doc=disclaimer');
-    ok(legal && legal.sameBtn, '免责声明与缓存日志目录同款按钮样式');
-    ok(legal && legal.leftOfLog, '免责声明排在缓存日志目录左边');
-    ok(legal && legal.gap === '8px', '两个按钮间留 8px 间距');
-    ok(legal && !legal.hasLinkStyle, '旧的独立标题 / 文字链接样式已移除');
-    ok(legal && legal.border !== '0px', '入口仍是描边按钮而非文字链接');
-    const beforeLegal = await evaluate(`window.__E2E_CALLS__.filter((c) => c === 'open_legal_doc').length`);
-    await evaluate(`document.querySelector('#doc [data-act="open-legal-doc"]').click()`);
-    await waitFor(
-      `window.__E2E_CALLS__.filter((c) => c === 'open_legal_doc').length > ${beforeLegal}`,
-      '点击免责声明入口',
-    );
+    ok(aboutSrc.hasImg && aboutSrc.src.startsWith('data:image/png'), '关于页二维码由 md 图片渲染（经 imagesrc 管线加载）');
+    ok(aboutSrc.resolved, 'md 里的相对图片路径按 help 目录解析为 img/qingmiao.png');
+    ok(!aboutSrc.hadCssQr && !aboutSrc.hadActs, '关于页不再有 CSS 占位框与日志/免责按钮');
+
+    // 关于页版本号走 {{APP_VERSION}} / {{APP_DATE}} 占位符，加载时替换为 build-info.js 的值；
+    // 二维码只保留一张，显示 200×200（md 内联样式覆盖 #doc img 的 width/height auto）
+    const aboutMeta = await evaluate(`
+      (() => {
+        const p = Array.from(document.querySelectorAll('#doc p')).find((x) => x.textContent.includes('当前版本号'));
+        const imgs = Array.from(document.querySelectorAll('#doc img[alt="微信二维码"]'));
+        const r = imgs[0] ? imgs[0].getBoundingClientRect() : null;
+        return {
+          ver: p ? p.textContent.trim() : '',
+          imgCount: imgs.length,
+          w: r ? Math.round(r.width) : 0,
+          h: r ? Math.round(r.height) : 0,
+          raw: document.querySelector('#doc').textContent.includes('{{'),
+        };
+      })()
+    `);
+    ok(aboutMeta.ver.includes('v' + PKG_VERSION), '关于页当前版本号来自 package.json 同步值（占位符已替换）');
+    ok(!aboutMeta.raw, '关于页正文没有残留的 {{...}} 占位符');
     ok(
-      await evaluate(`window.__E2E_CALLS__.filter((c) => c === 'open_legal_doc').length === ${beforeLegal + 1}`),
-      '点击入口确实调用了 open_legal_doc',
+      aboutMeta.imgCount === 1 && Math.abs(aboutMeta.w - 200) <= 1 && Math.abs(aboutMeta.h - 200) <= 1,
+      '关于页二维码只有一张且显示 200×200',
     );
 
-    // 更新日志页：文案手写在 help.js，版本号与日期仍来自 build-info.js
+    // 内置页支持刷新：改 md 后按 F5 / 点刷新按钮会重读 md 并重渲染（不用重启应用）；
+    // 窗口聚焦等自动刷新不碰内置页，避免切回应用时重建 DOM 打断阅读位置
+    const helpReads = await evaluate(`window.__E2E_CALLS__.filter((c) => c === 'read_text').length`);
+    await evaluate(`
+      window.__E2E_SYNTH_TEXT__ = { 'c:/e2e/__help__/about.md': '# 关于轻瞄\\n\\n刷新测试标记' };
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }));
+    `);
+    await waitFor(`document.querySelector('#doc').textContent.includes('刷新测试标记')`, '内置页 F5 刷新后渲染新内容');
+    await waitFor(`document.querySelector('#toast').textContent.includes('已刷新')`, '内置页刷新提示');
+    ok(
+      await evaluate(`window.__E2E_CALLS__.filter((c) => c === 'read_text').length > ${helpReads}`),
+      'F5 重读内置页 md（read_text 次数增加）',
+    );
+    await evaluate(`
+      delete window.__E2E_SYNTH_TEXT__;
+      document.querySelector('#btn-refresh').click();
+    `);
+    await waitFor(`document.querySelector('#doc').textContent.includes('当前版本号')`, '点顶栏刷新按钮重读真实 about.md');
+    const helpAfterFocus = await evaluate(`(async () => {
+      const before = window.__E2E_CALLS__.filter((c) => c === 'read_text').length;
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 150));
+      return { before, after: window.__E2E_CALLS__.filter((c) => c === 'read_text').length };
+    })()`);
+    eq(helpAfterFocus.after, helpAfterFocus.before, '窗口聚焦自动刷新不重读内置页（不打断阅读位置）');
+
+    // 免责声明页：第四个入口，正文来自 resources/help/disclaimer.md
+    await evaluate(`document.querySelector('[data-help="disclaimer"]').click()`);
+    await waitFor(`(document.querySelector('#doc h1') || {}).textContent === '免责声明'`, '免责声明页渲染完成');
+    const disc = await evaluate(`
+      (() => {
+        const h2 = Array.from(document.querySelectorAll('#doc h2')).map((x) => x.textContent.trim());
+        const text = document.querySelector('#doc').textContent;
+        return { h2, hasReadonly: text.includes('只读，不修改源文件'), hasAsIs: text.includes('按「现状」提供') };
+      })()
+    `);
+    ok(disc.h2.length === 6, '免责声明六个小节齐全（01–06）');
+    ok(disc.hasReadonly && disc.hasAsIs, '免责声明正文完整（只读 / 按现状提供）');
+
+    // 更新日志页：正文是手写的 resources/help/release.md，版本号与日期也直接写在 md 里
     await evaluate(`document.querySelector('[data-help="release"]').click()`);
     await waitFor(`(document.querySelector('#doc h1') || {}).textContent === '更新日志'`, '更新日志页渲染完成');
     const releaseInfo = await evaluate(`
@@ -1922,9 +2173,59 @@ async function main() {
         };
       })()
     `);
-    ok(/^v\d+\.\d+\.\d+$/.test(releaseInfo.version), '更新日志版本号来自 package.json 同步值');
+    ok(/^v\d+\.\d+\.\d+$/.test(releaseInfo.version), '更新日志版本号手写在 release.md');
     ok(releaseInfo.items >= 1 && !releaseInfo.emptyText, '更新日志展示手写文案列表');
     ok(!releaseInfo.autoFooter, '更新日志页不再标注自动生成脚注');
+
+    // 开发态专用入口「缓存目录」：正式包（is_dev=false）不渲染，开发态排在最后并可打开目录
+    await evaluate(`document.querySelector('#btn-help').click()`);
+    await waitFor(`document.querySelector('#panel-help').hidden`, '点帮助按钮收起浮层（准备模拟正式包）');
+    await evaluate(`
+      window.__E2E_IS_DEV__ = false;
+      document.querySelector('#btn-help').click();
+    `);
+    await waitFor(
+      `!document.querySelector('#panel-help').hidden && document.querySelectorAll('#panel-help [data-help]').length === 4`,
+      '模拟正式包（is_dev=false）时帮助浮层只剩四个入口',
+    );
+    eq(
+      await evaluate(`Array.from(document.querySelectorAll('#panel-help [data-help]')).map((b) => b.dataset.help).sort().join(',')`),
+      'about,disclaimer,guide,release',
+      '正式包帮助浮层不出现「缓存目录」入口',
+    );
+
+    // 回到开发态：第五项恢复；点击后打开缓存目录（应用数据目录）、toast 显示路径、面板收起且不新开标签
+    await evaluate(`document.querySelector('#btn-help').click()`);
+    await waitFor(`document.querySelector('#panel-help').hidden`, '收起浮层（准备回到开发态）');
+    await evaluate(`
+      delete window.__E2E_IS_DEV__;
+      window.__E2E_CACHE_OPEN__ = 0;
+      document.querySelector('#btn-help').click();
+    `);
+    await waitFor(
+      `!document.querySelector('#panel-help').hidden && document.querySelectorAll('#panel-help [data-help]').length === 5`,
+      '回到开发态后「缓存目录」入口恢复',
+    );
+    const beforeCache = await evaluate(`({
+      tabs: document.querySelectorAll('#tabs .tab').length,
+      h1: (document.querySelector('#doc h1') || {}).textContent || '',
+    })`);
+    await evaluate(`document.querySelector('[data-help="cache"]').click()`);
+    await waitFor(
+      `document.querySelector('#toast').textContent.includes('已在资源管理器中打开：C:/e2e/appdata')`,
+      '点「缓存目录」后 toast 显示打开的目录路径',
+    );
+    await waitFor(`document.querySelector('#panel-help').hidden`, '点「缓存目录」后帮助浮层收起');
+    const afterCache = await evaluate(`({
+      calls: window.__E2E_CACHE_OPEN__ || 0,
+      tabs: document.querySelectorAll('#tabs .tab').length,
+      h1: (document.querySelector('#doc h1') || {}).textContent || '',
+    })`);
+    eq(afterCache.calls, 1, '点「缓存目录」调用 open_cache_dir 一次');
+    ok(
+      afterCache.tabs === beforeCache.tabs && afterCache.h1 === beforeCache.h1 && afterCache.h1 === '更新日志',
+      `点「缓存目录」不新开标签、不切当前页（${beforeCache.tabs}→${afterCache.tabs}，${afterCache.h1}）`,
+    );
 
     /* ── 10. 收藏夹 ───────────────────────────────────── */
     console.log('\n[收藏夹]');
@@ -2049,6 +2350,32 @@ async function main() {
     // 打开文件夹（顶栏按钮走 mock 的 plugin:dialog|open → E2E_ROOT）
     await evaluate(`document.querySelector('#btn-open').click()`);
     await waitFor(`document.querySelector('#root-name').value === 'C:\\\\e2e'`, '打开 E2E 根目录');
+
+    // 路径框草稿：切到别的软件（窗口失焦）时不还原已输入的内容，方便先粘目录、
+    // 去别处复制文件名再回来接着粘；只有仍在应用内失焦才还原成真实 root。
+    const pathDraft = await evaluate(`(async () => {
+      const inp = document.querySelector('#root-name');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const setFocus = (v) => Object.defineProperty(document, 'hasFocus', { value: () => v, configurable: true });
+      inp.value = 'C:\\\\Users\\\\demo\\\\';
+      setFocus(false);
+      inp.focus();
+      inp.blur();
+      await wait(30);
+      const afterWindowBlur = inp.value;
+      setFocus(true);
+      inp.focus();
+      await wait(20);
+      const afterRefocus = inp.value;
+      inp.blur();
+      await wait(30);
+      const afterInAppBlur = inp.value;
+      delete document.hasFocus;
+      return { afterWindowBlur, afterRefocus, afterInAppBlur };
+    })()`);
+    eq(pathDraft.afterWindowBlur, 'C:\\Users\\demo\\', '窗口失焦不还原路径框里未提交的草稿');
+    eq(pathDraft.afterRefocus, 'C:\\Users\\demo\\', '回到应用后草稿仍在，可继续追加粘贴');
+    eq(pathDraft.afterInAppBlur, 'C:\\e2e', '应用内失焦仍还原为当前真实 root');
 
     const starIdle = await evaluate(`
       (() => {
@@ -2580,6 +2907,2147 @@ async function main() {
     eq(pruned.stale, false, '失效的「问题反馈」标签不再保留');
     eq(pruned.about, true, '仍在使用的内置页标签保留');
     eq(pruned.active, 'builtin:about', '活动标签从下线页回落到现存标签');
+
+    console.log('\n[目录树灰显：不支持的文件]');
+    // 扫描已放开到全部文件：打不开的要灰显可见，而不是从树里消失。
+    // 第 4 步后 py / json / sh / txt 都能打开（走代码视图），灰显样本换成 .zip。
+    // 先自己加载目录：上一个用例把 tabs 换成了内置页，不能依赖它留下的树。
+    const dim = await evaluate(`(async () => {
+      const T = await import('./js/tree.js');
+      await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      // 子目录默认折叠：先点开，才能验证「全是灰显文件的目录」与 (0) 计数
+      for (const name of ['scripts', 'legacy']) {
+        const dir = [...document.querySelectorAll('#tree .tnode.is-dir')]
+          .find((d) => d.querySelector('.tname').textContent === name);
+        if (dir) dir.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+      const rows = [...document.querySelectorAll('#tree .tnode.is-file')];
+      const pick = (name) => rows.find((r) => r.dataset.file && r.dataset.file.endsWith(name));
+      const info = (r) => r ? { dim: r.classList.contains('is-dim'), title: r.getAttribute('title') || '' } : null;
+      return {
+        py: info(pick('script.py')),
+        json: info(pick('config.json')),
+        txt: info(pick('notes.txt')),
+        sh: info(pick('build.sh')),
+        zip: info(pick('pack.zip')),
+        png: info(pick('logo.png')),
+        md: info(pick('readme.md')),
+        stat: document.querySelector('#tree-stat').textContent,
+        counts: [...document.querySelectorAll('#tree .tnode.is-dir')].map((d) => ({
+          name: d.querySelector('.tname').textContent,
+          count: d.querySelector('.tcount') ? d.querySelector('.tcount').textContent : null,
+        })),
+      };
+    })()`);
+    eq(dim.py && dim.py.dim, false, 'py 文件不灰显（第 4 步起走代码视图）');
+    eq(dim.json && dim.json.dim, false, 'json 文件不灰显');
+    eq(dim.txt && dim.txt.dim, false, 'txt 文件不灰显');
+    eq(dim.sh && dim.sh.dim, false, 'sh 文件不灰显');
+    eq(dim.zip && dim.zip.dim, true, 'zip 文件仍灰显（未知扩展名不做文本兜底）');
+    eq(dim.png && dim.png.dim, false, 'png 文件不灰显（图片查看器已接入）');
+    eq(dim.md && dim.md.dim, false, 'md 文件不灰显');
+    ok(dim.zip && dim.zip.title === '不支持打开该文件类型', '灰显行带悬停说明（精确文案）');
+    ok(dim.stat.includes('份文件'), '统计仍显示文件总数');
+    ok(dim.stat.includes('份可打开'), '统计补一行可打开数');
+    // 计数口径：括号里只数可打开的；全是灰显文件的目录显示 (0) 而不是不显示
+    const subCount = dim.counts.find((c) => c.name === 'sub');
+    const scriptsCount = dim.counts.find((c) => c.name === 'scripts');
+    const legacyCount = dim.counts.find((c) => c.name === 'legacy');
+    eq(subCount && subCount.count, '(1)', '含 md 的目录计数仍只数可打开的');
+    eq(scriptsCount && scriptsCount.count, '(1)', '只含 build.sh 的目录计数为 (1)（第 4 步后 sh 可打开）');
+    eq(legacyCount && legacyCount.count, '(0)', '全是灰显文件的目录显示 (0)');
+
+    // 双击灰显文件：必须拦下并提示，不能静默无反应、也不能开出一个标签
+    const dimGuard = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const before = window.__E2E_CALLS__.filter((c) => c === 'read_text').length;
+      const tabsBefore = S.state.session.tabs.length;
+      const r = [...document.querySelectorAll('#tree .tnode.is-file')]
+        .find((x) => x.dataset.file && x.dataset.file.endsWith('pack.zip'));
+      r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await new Promise((res) => setTimeout(res, 120));
+      return {
+        before,
+        after: window.__E2E_CALLS__.filter((c) => c === 'read_text').length,
+        tabsBefore,
+        tabsAfter: S.state.session.tabs.length,
+        toast: document.querySelector('#toast').textContent,
+      };
+    })()`);
+    ok(
+      dimGuard.toast.startsWith('不支持打开该文件类型：') && !dimGuard.toast.includes('暂不'),
+      `双击灰显文件给出提示（${dimGuard.toast}）`,
+    );
+    eq(dimGuard.after, dimGuard.before, '灰显文件不触发 read_text（没有去读盘）');
+    eq(dimGuard.tabsAfter, dimGuard.tabsBefore, '灰显文件不会开出标签');
+
+    console.log('\n[代码 / 配置视图]');
+    // 代码文件走独立分支：整篇一个代码块，绝不进 markdown 管线（# 会被当标题、<tag> 会被净化）。
+    const cv = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/script.py')});
+      await new Promise((r) => setTimeout(r, 250));
+      const doc = document.querySelector('#doc');
+      const view = doc.querySelector('.code-view');
+      const pre = view && view.querySelector('pre');
+      const code = pre && pre.querySelector('code');
+      const gutter = pre && pre.querySelector(':scope > .code-gutter');
+      const lineDivs = pre ? [...pre.querySelectorAll(':scope > code > .code-line')] : [];
+      const firstLine = lineDivs[0] || null;
+      const lastLine = lineDivs[lineDivs.length - 1] || null;
+      return {
+        opened: S.state.session.tabs.some((t) => t.path.endsWith('script.py')),
+        active: String(S.state.session.active || ''),
+        hasView: !!view,
+        lang: code ? code.className : '',
+        hljs: code ? code.classList.contains('hljs') : false,
+        tokens: code ? code.querySelectorAll('span[class^="hljs-"]').length : -1,
+        // 逐行结构：行号由每行 ::before 的计数器生成，不再有整篇共用的 .code-gutter 列
+        lineDivs: lineDivs.length,
+        gutter: !!gutter,
+        lined: !!(pre && pre.classList.contains('is-lined')),
+        // getComputedStyle 对 counter() 只返回未求值的原样文本，所以这里验机制：
+        // pre 上的 counter-reset + 每行 ::before 的 counter-increment，再验行号列等宽（代码左边界对齐）
+        counterReset: pre ? getComputedStyle(pre).counterReset : '',
+        counterInc: firstLine ? getComputedStyle(firstLine, '::before').counterIncrement : '',
+        textAligned: (() => {
+          const lefts = lineDivs.map((d) => {
+            const t = d.querySelector('.code-text');
+            return t ? Math.round(t.getBoundingClientRect().left) : -1;
+          });
+          return lefts.length > 0 && lefts.every((x) => x === lefts[0]) && lefts[0] > 0;
+        })(),
+        // 跨行 token（多行字符串 / 注释）拆行后，每行的 <span> 必须成对，否则后面整片串色
+        balanced: lineDivs.every((d) => {
+          const t = d.querySelector('.code-text');
+          const h = t ? t.innerHTML : '';
+          // 用 split 计数而不是正则：这段代码在模板字符串里，正则里的 / 需要转义，容易写错
+          return h.split('<span ').length === h.split('</' + 'span>').length;
+        }),
+        // 多行字符串之后的那一行必须重新有自己独立的 token（没被上一行的 span 罩住）
+        afterMulti: (() => {
+          const idx = lineDivs.findIndex((d) => (d.textContent || '').includes('print(MSG)'));
+          if (idx < 0) return false;
+          const t = lineDivs[idx].querySelector('.code-text');
+          return !!(t && t.querySelector('span[class^="hljs-"]'));
+        })(),
+        // 折行判据：超长行必须比普通行高，且 pre 不再出现横向溢出
+        longTaller: !!(firstLine && lastLine
+          && lastLine.getBoundingClientRect().height > firstLine.getBoundingClientRect().height * 1.5),
+        noHScroll: !!(pre && pre.scrollWidth <= pre.clientWidth + 1),
+        wrapMode: lastLine ? getComputedStyle(lastLine.querySelector('.code-text') || lastLine).whiteSpace : '',
+        lineHeightRatio: firstLine
+          ? +(parseFloat(getComputedStyle(firstLine.querySelector('.code-text') || firstLine).lineHeight)
+            / parseFloat(getComputedStyle(firstLine.querySelector('.code-text') || firstLine).fontSize)).toFixed(2)
+          : 0,
+        hasCR: code ? code.textContent.includes('\\r') : true,
+        copy: !!(view && view.querySelector('.code-copy')),
+        text: code ? code.textContent : '',
+        mdEls: doc.querySelectorAll('h1,h2,h3,p,table,ul,ol,img').length,
+        imgviewHidden: document.querySelector('#imgview').hidden,
+        scrollerHidden: document.querySelector('#scroller').hidden,
+        outlineHidden: document.querySelector('#outline').hidden,
+        outlineBtn: document.querySelector('#btn-outline').disabled,
+        outlineTitle: document.querySelector('#btn-outline').title,
+        searchBtn: document.querySelector('#btn-search').disabled,
+        netbar: document.querySelector('#netbar').hidden,
+        codeTitle: (() => {
+          const t = document.querySelector('#code-title');
+          if (!t) return null;
+          const cs = getComputedStyle(t);
+          return {
+            hidden: t.hidden,
+            text: t.textContent,
+            tip: t.title,
+            position: cs.position,
+            fontWeight: cs.fontWeight,
+            fontSize: cs.fontSize,
+          };
+        })(),
+      };
+    })()`);
+    eq(cv.opened, true, 'py 文件能开出标签');
+    ok(cv.active.endsWith('script.py'), '活动标签是 script.py');
+    eq(cv.hasView, true, '正文区是代码视图容器');
+    ok(cv.lang.includes('language-python'), `代码块带 language-python（${cv.lang}）`);
+    eq(cv.hljs, true, '代码块已交给 highlight.js');
+    ok(cv.tokens > 0, `真的上了色（${cv.tokens} 个高亮 token）`);
+    eq(cv.lineDivs, PY_LINES, `代码逐行成 div（${PY_LINES} 行，与源文件行数一致）`);
+    eq(cv.lined, true, 'pre 带 is-lined（逐行折行结构）');
+    eq(cv.gutter, false, '逐行结构下不再有整篇共用的行号列');
+    ok(cv.counterReset.includes('code-line'), `pre 上有 counter-reset（${cv.counterReset}）`);
+    ok(cv.counterInc.includes('code-line'), `每行 ::before 有 counter-increment（${cv.counterInc}）`);
+    eq(cv.textAligned, true, '行号列等宽：所有行的代码左边界对齐');
+    eq(cv.balanced, true, '每行 span 标签成对（跨行 token 拆行后不漏标签、不串色）');
+    eq(cv.afterMulti, true, '多行字符串之后的那行重新有独立 token（没有被上一行的 span 罩住）');
+    eq(cv.wrapMode, 'pre-wrap', '代码行软换行（不是 pre 截断）');
+    eq(cv.lineHeightRatio, 1.8, '代码 / 配置视图行高固定 1.8（不再 1.6）');
+    eq(cv.longTaller, true, '超长行确实折成了多行（比普通行高）');
+    eq(cv.noHScroll, true, '折行后 pre 不再横向溢出（不再依赖远在文末的横向滚动条）');
+    eq(cv.hasCR, false, 'CRLF 已归一为 LF（否则 \r 会把行号与代码顶错位）');
+    eq(cv.copy, true, '代码视图带复制按钮');
+    ok(cv.text.includes('# 这是注释，不是标题'), '注释原样保留（没被 markdown 当标题解析）');
+    ok(cv.text.includes('<div>不是 HTML</div>'), 'HTML 标签原样保留（没被净化吃掉）');
+    eq(cv.mdEls, 0, '正文里没有任何 markdown 结构');
+    eq(cv.imgviewHidden, true, '图片查看器让位');
+    eq(cv.scrollerHidden, false, '文档滚动容器仍在（代码视图要能滚动）');
+    eq(cv.outlineHidden, true, '代码标签下大纲侧栏收起');
+    eq(cv.outlineBtn, true, '代码标签下大纲按钮置灰');
+    eq(cv.outlineTitle, '代码文件没有大纲', '大纲按钮提示说明原因');
+    eq(cv.searchBtn, false, '代码标签下搜索按钮仍可用（代码里有可搜文本）');
+    eq(cv.netbar, true, '代码标签下不显示网络资源条');
+    // 纯文本 / 代码 / 配置视图顶部的文件名标题条
+    ok(cv.codeTitle, '代码标签有顶部标题条元素');
+    eq(cv.codeTitle.hidden, false, '代码标签显示文件名标题条');
+    eq(cv.codeTitle.text, 'script.py', '标题条显示文件名');
+    ok(cv.codeTitle.tip.endsWith('script.py') && cv.codeTitle.tip.length > 'script.py'.length, `标题条悬停提示是完整路径（${cv.codeTitle.tip}）`);
+    eq(cv.codeTitle.position, 'static', '标题条随正文滚动，不做 sticky 固定');
+    eq(cv.codeTitle.fontWeight, '600', '标题条字重 600');
+    eq(cv.codeTitle.fontSize, '16px', '标题条字号 16px（手动调整）');
+
+    // 语言映射与「超大文件退化」：json 上色、txt 不上色、超过 512KB 退化纯文本但不卡死
+    const cv2 = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const out = {};
+      for (const [key, name, wait] of [['json', 'config.json', 200], ['txt', 'notes.txt', 200], ['big', 'huge.py', 700]]) {
+        await T.openTab(${JSON.stringify(E2E_ROOT)} + '/' + name);
+        await new Promise((r) => setTimeout(r, wait));
+        const code = document.querySelector('#doc .code-view pre code');
+        out[key] = {
+          lang: code ? code.className : '',
+          tokens: code ? code.querySelectorAll('span[class^="hljs-"]').length : -1,
+          gutter: !!(code && code.parentElement.querySelector(':scope > .code-gutter')),
+          lined: !!(code && code.parentElement.classList.contains('is-lined')),
+          lines: code ? code.querySelectorAll('.code-line').length : -1,
+          copy: !!document.querySelector('#doc .code-view .code-copy'),
+          title: (() => {
+            const t = document.querySelector('#code-title');
+            return t ? { hidden: t.hidden, text: t.textContent } : null;
+          })(),
+          head: code ? code.textContent.slice(0, 24) : '',
+        };
+      }
+      return out;
+    })()`);
+    ok(cv2.json.lang.includes('language-json'), `json 映射到 language-json（${cv2.json.lang}）`);
+    ok(cv2.json.tokens > 0, 'json 有高亮');
+    eq(cv2.json.lined, true, 'json 走逐行折行结构');
+    ok(cv2.txt.lang.includes('language-plaintext'), `txt 映射到 language-plaintext（${cv2.txt.lang}）`);
+    eq(cv2.txt.tokens, 0, '纯文本不上色');
+    eq(cv2.txt.lined, true, 'txt 走逐行折行结构');
+    ok(cv2.big.lang.includes('language-python'), '超大 py 仍按 python 分流');
+    eq(cv2.big.tokens, 0, '超过 512KB 退化为纯文本（不把主线程钉死）');
+    // 十万行级不逐行建 DOM（会拖慢布局）：退回整篇一个代码块 + 独立行号列，行为与改动前一致
+    eq(cv2.big.lined, false, '十万行级文件退回整篇结构（不逐行建 DOM）');
+    eq(cv2.big.gutter, true, '退回结构后行号列照旧');
+    eq(cv2.big.copy, true, '退回结构后复制按钮照旧');
+    eq(cv2.json.title && !cv2.json.title.hidden && cv2.json.title.text, 'config.json', 'json 配置也显示顶部文件名标题');
+    eq(cv2.txt.title && !cv2.txt.title.hidden && cv2.txt.title.text, 'notes.txt', 'txt 纯文本显示顶部文件名标题');
+    eq(cv2.big.title && cv2.big.title.text, 'huge.py', '大代码文件标题同样跟随文件名');
+
+    // 切回 markdown：大纲与正文结构必须回来，代码视图不能残留
+    const cvBack = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await new Promise((r) => setTimeout(r, 300));
+      const t = document.querySelector('#code-title');
+      return {
+        view: !!document.querySelector('#doc .code-view'),
+        hasDoc: !!document.querySelector('#doc h1, #doc h2, #doc p, #doc table'),
+        titleHidden: t ? t.hidden : null,
+        titleText: t ? t.textContent : '',
+      };
+    })()`);
+    eq(cvBack.view, false, '切回 md 后代码视图不残留');
+    eq(cvBack.hasDoc, true, '切回 md 后正文按 markdown 渲染');
+    eq(cvBack.titleHidden, true, 'Markdown 标签不显示代码标题条（不动 md 文档）');
+    eq(cvBack.titleText, '', '切回 md 后标题条文本清空');
+
+    console.log('\n[非 UTF-8 编码提示]');
+    // 编码提示不能只认 gbk：UTF-16 文件同样不是 UTF-8，静默读出来用户会以为内容本身长那样。
+    // 后端解码链路由 cargo test 覆盖（46 项），这里只验前端拿到 encoding 后会不会说话。
+    const enc = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const I = await import('./js/ipc.js');
+      const out = { pure: {} };
+      // 纯函数口径：四种输入
+      out.pure.utf8 = I.encodingNote('utf-8');
+      out.pure.utf8alt = I.encodingNote('utf8');
+      out.pure.gbk = I.encodingNote('gbk');
+      out.pure.u16le = I.encodingNote('utf-16le');
+      out.pure.u16be = I.encodingNote('utf-16be');
+      out.pure.empty = I.encodingNote(undefined);
+      // 真跑一遍打开流程：模拟后端对 readme.md 返回 utf-16le。
+      // 键必须按 KEY() 的归一规则写（反斜杠→正斜杠 + 小写），否则查不到表、断言假红。
+      window.__E2E_SYNTH_ENC__ = { ${JSON.stringify((E2E_ROOT + '/readme.md').replace(/\\/g, '/').toLowerCase())}: 'utf-16le' };
+      try {
+        // 先关掉这个标签，否则 openTab 会命中已有标签、不重读，测不到提示
+        const S = await import('./js/state.js');
+        S.state.session.tabs = S.state.session.tabs.filter((t) => !t.path.endsWith('readme.md'));
+        await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+        await new Promise((r) => setTimeout(r, 300));
+        out.toast = document.querySelector('#toast').textContent;
+        out.hasDoc = !!document.querySelector('#doc h1, #doc h2, #doc p');
+      } finally {
+        window.__E2E_SYNTH_ENC__ = null;
+      }
+      return out;
+    })()`);
+    eq(enc.pure.utf8, '', 'UTF-8 不提示');
+    eq(enc.pure.utf8alt, '', "模拟后端的 'utf8' 同样不提示");
+    eq(enc.pure.empty, '', '编码名缺失时不提示（不弹 undefined）');
+    ok(enc.pure.gbk.includes('GBK'), `gbk 提示保留原措辞（${enc.pure.gbk}）`);
+    ok(enc.pure.u16le.includes('UTF-16'), `utf-16le 会提示（${enc.pure.u16le}）`);
+    eq(enc.pure.u16be, enc.pure.u16le, '大小端给同一句提示（用户不需要知道字节序）');
+    ok(enc.toast.includes('UTF-16'), `打开 UTF-16 文件时真的弹了提示（${enc.toast}）`);
+    eq(enc.hasDoc, true, 'UTF-16 文件照常渲染，不是只弹提示不给内容');
+
+    console.log('\n[设置面板：图片 / 代码标签下置灰]');
+    // 置灰口径来自 CSS 的真实作用范围：代码视图里 pre code 写死了 line-height 与 font-family，
+    // 只有 font-size 是 .875em（相对正文字号）→ 字号仍可用；图片在独立 #imgview 里，四项全无效。
+    // 关键判据是「点了不能改偏好」：置灰只挡真人点击，合成事件仍会派发，处理器必须自己拦住。
+    const sp = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const snap = () => JSON.stringify(S.state.settings);
+      const ps = document.querySelector('#panel-settings');
+      const open = async (name) => {
+        await T.openTab(${JSON.stringify(E2E_ROOT)} + '/' + name);
+        await new Promise((r) => setTimeout(r, 280));
+        if (ps.hidden || ps.classList.contains('is-hiding')) document.querySelector('#btn-settings').click();
+        await new Promise((r) => setTimeout(r, 80));
+      };
+      const probe = () => {
+        const dis = (sel) => { const el = ps.querySelector(sel); return el ? el.disabled : null; };
+        const rowOff = (label) => {
+          const row = [...ps.querySelectorAll('.prow')].find(
+            (r) => r.querySelector('.plabel') && r.querySelector('.plabel').textContent === label);
+          return row ? row.classList.contains('is-off') : null;
+        };
+        const netRow = ps.querySelector('[data-netmode]').closest('.prow');
+        return {
+          size: dis('[data-fontsize]'),
+          line: dis('[data-lineheight]'),
+          net: dis('[data-netmode]'),
+          font: dis('[data-font-toggle]'),
+          apply: dis('[data-act="apply-font"]'),
+          rows: { size: rowOff('字号'), line: rowOff('行高'), font: rowOff('字体') },
+          netRow: netRow ? netRow.classList.contains('is-off') : null,
+          why: netRow ? (netRow.getAttribute('title') || '') : '',
+          lineWhy: (() => {
+            const row = [...ps.querySelectorAll('.prow')].find(
+              (r) => r.querySelector('.plabel') && r.querySelector('.plabel').textContent === '行高');
+            return row ? (row.getAttribute('title') || '') : '';
+          })(),
+        };
+      };
+      const fire = (sel) => ps.querySelector(sel).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const out = {};
+
+      await open('script.py');
+      out.code = probe();
+      const before = snap();
+      fire('[data-lineheight]');
+      fire('[data-netmode]');
+      fire('[data-font-toggle]');
+      await new Promise((r) => setTimeout(r, 150));
+      out.codeUnchanged = snap() === before;
+      out.codeMenuHidden = ps.querySelector('.font-menu').hidden;
+
+      await open('notes.txt');
+      out.plain = probe();
+      const beforePlain = snap();
+      fire('[data-lineheight]');
+      fire('[data-netmode]');
+      await new Promise((r) => setTimeout(r, 150));
+      out.plainLineNetUnchanged = snap() === beforePlain;
+
+      await open('logo.png');
+      out.image = probe();
+      const before2 = snap();
+      fire('[data-fontsize]');
+      fire('[data-lineheight]');
+      fire('[data-netmode]');
+      fire('[data-font-toggle]');
+      await new Promise((r) => setTimeout(r, 150));
+      out.imageUnchanged = snap() === before2;
+      out.imageMenuHidden = ps.querySelector('.font-menu').hidden;
+
+      await open('readme.md');
+      out.md = probe();
+      return out;
+    })()`);
+    // 代码标签：字号仍可用，行高 / 字体 / 网络置灰
+    eq(sp.code.size, false, '代码标签下字号仍可点（pre code 的 font-size 是 .875em，跟着正文字号走）');
+    eq(sp.code.line, true, '代码标签下行高置灰（pre code 写死 line-height: 1.8）');
+    eq(sp.code.font, true, '代码标签下字体置灰（code 写死 --font-mono）');
+    eq(sp.code.net, true, '代码标签下网络策略置灰（代码文件没有远程资源）');
+    eq(sp.code.apply, true, '代码标签下「应用字体」置灰');
+    eq(sp.code.rows.size, false, '代码标签下字号行不压暗');
+    eq(sp.code.rows.line, true, '代码标签下行高行压暗');
+    eq(sp.code.rows.font, true, '代码标签下字体行压暗');
+    eq(sp.code.netRow, true, '代码标签下网络策略行压暗');
+    ok(sp.code.why.includes('切回 Markdown 文档后可调'), '置灰行带悬停说明（说明切回 Markdown 文档后能调）');
+    eq(sp.codeUnchanged, true, '代码标签下点置灰项不写盘改偏好（合成事件也拦得住）');
+    eq(sp.codeMenuHidden, true, '代码标签下字体下拉不会展开');
+    // 纯文本标签（txt）：字号 / 字体可用，行高 / 网络置灰
+    eq(sp.plain.size, false, '纯文本标签下字号仍可点');
+    eq(sp.plain.line, true, '纯文本标签下行高置灰（固定 1.8）');
+    eq(sp.plain.font, false, '纯文本标签下字体可点（跟随正文字体）');
+    eq(sp.plain.net, true, '纯文本标签下网络策略置灰');
+    eq(sp.plain.rows.size, false, '纯文本标签下字号行不压暗');
+    eq(sp.plain.rows.line, true, '纯文本标签下行高行压暗');
+    eq(sp.plain.rows.font, false, '纯文本标签下字体行不压暗');
+    eq(sp.plain.netRow, true, '纯文本标签下网络策略行压暗');
+    ok(sp.plain.lineWhy.includes('纯文本视图行高固定为 1.8'), `纯文本行高悬停说明写清固定 1.8（${sp.plain.lineWhy}）`);
+    ok(sp.plain.why.includes('纯文本视图不受此项影响'), '纯文本网络策略悬停说明用纯文本文案');
+    eq(sp.plainLineNetUnchanged, true, '纯文本标签下点置灰项不写盘改偏好');
+    // 图片标签：四项全置灰
+    eq(sp.image.size, true, '图片标签下字号置灰');
+    eq(sp.image.line, true, '图片标签下行高置灰');
+    eq(sp.image.font, true, '图片标签下字体置灰');
+    eq(sp.image.net, true, '图片标签下网络策略置灰');
+    eq(sp.image.rows.size, true, '图片标签下字号行压暗');
+    eq(sp.image.rows.line, true, '图片标签下行高行压暗');
+    eq(sp.image.rows.font, true, '图片标签下字体行压暗');
+    eq(sp.image.netRow, true, '图片标签下网络策略行压暗');
+    eq(sp.imageUnchanged, true, '图片标签下点置灰项不写盘改偏好');
+    eq(sp.imageMenuHidden, true, '图片标签下字体下拉不会展开');
+    // 切回 md：全部恢复可点（置灰不改长期偏好）
+    eq(sp.md.size, false, '切回 md 后字号恢复可点');
+    eq(sp.md.line, false, '切回 md 后行高恢复可点');
+    eq(sp.md.font, false, '切回 md 后字体恢复可点');
+    eq(sp.md.net, false, '切回 md 后网络策略恢复可点');
+    eq(sp.md.rows.size, false, '切回 md 后字号行不压暗');
+    eq(sp.md.rows.line, false, '切回 md 后行高行不压暗');
+    eq(sp.md.rows.font, false, '切回 md 后字体行不压暗');
+    eq(sp.md.netRow, false, '切回 md 后网络策略行不压暗');
+
+    console.log('\n[纯文本视图：字体可调 / 行高固定 1.8]');
+    const pf = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const TH = await import('./js/theme.js');
+      const ps = document.querySelector('#panel-settings');
+      await T.openTab(${JSON.stringify(E2E_ROOT)} + '/notes.txt');
+      await new Promise((r) => setTimeout(r, 280));
+      if (ps.hidden || ps.classList.contains('is-hiding')) document.querySelector('#btn-settings').click();
+      await new Promise((r) => setTimeout(r, 80));
+      const view = document.querySelector('#doc .code-view');
+      const code = view ? view.querySelector('pre code') : null;
+      const line = code ? code.querySelector('.code-line .code-text') : null;
+      const cs = code ? getComputedStyle(code) : null;
+      const ls = line ? getComputedStyle(line) : null;
+      const ratio = (el) => el ? +(parseFloat(getComputedStyle(el).lineHeight) / parseFloat(getComputedStyle(el).fontSize)).toFixed(2) : 0;
+      const before = {
+        isPlain: !!(view && view.classList.contains('is-plain')),
+        lang: code ? code.className : '',
+        font: cs ? cs.fontFamily : '',
+        lhRatio: ratio(line),
+        fontDisabled: ps.querySelector('[data-font-toggle]').disabled,
+      };
+      // 展开字体下拉并选宋体：选中只是暂存，点「应用字体」前 state 不变
+      ps.querySelector('[data-font-toggle]').click();
+      const menuOpen = !ps.querySelector('.font-menu').hidden;
+      ps.querySelector('[data-font-id="simsun"]').click();
+      await new Promise((r) => setTimeout(r, 80));
+      const pending = {
+        docFont: S.state.settings.docFont,
+        applyDisabled: ps.querySelector('[data-act="apply-font"]').disabled,
+      };
+      ps.querySelector('[data-act="apply-font"]').click();
+      await new Promise((r) => setTimeout(r, 350));
+      const after = {
+        docFont: S.state.settings.docFont,
+        font: code ? getComputedStyle(code).fontFamily : '',
+        lhRatio: ratio(line),
+        varFont: getComputedStyle(document.documentElement).getPropertyValue('--doc-font-family').trim(),
+      };
+      // 切回代码文件：仍是等宽、字体行仍置灰，不受刚才的正文字体选择影响
+      await T.openTab(${JSON.stringify(E2E_ROOT)} + '/script.py');
+      await new Promise((r) => setTimeout(r, 280));
+      const py = document.querySelector('#doc .code-view');
+      const pyCode = py ? py.querySelector('pre code') : null;
+      const pyInfo = {
+        isPlain: !!(py && py.classList.contains('is-plain')),
+        font: pyCode ? getComputedStyle(pyCode).fontFamily : '',
+        fontDisabled: ps.querySelector('[data-font-toggle]') ? ps.querySelector('[data-font-toggle]').disabled : null,
+      };
+      // 还原默认字体，避免影响后续用例
+      await TH.setDocFont('msyh');
+      await new Promise((r) => setTimeout(r, 200));
+      return { before, menuOpen, pending, after, pyInfo, restored: S.state.settings.docFont };
+    })()`);
+    eq(pf.before.isPlain, true, 'txt 的代码视图带 is-plain 类');
+    ok(pf.before.lang.includes('language-plaintext'), `txt 仍是 language-plaintext（${pf.before.lang}）`);
+    ok(!pf.before.font.includes('Cascadia') && !pf.before.font.includes('Consolas'), `纯文本默认使用正文字体而非等宽（${pf.before.font}）`);
+    eq(pf.before.lhRatio, 1.8, '纯文本视图行高固定 1.8');
+    eq(pf.before.fontDisabled, false, 'txt 标签下字体触发器可用');
+    eq(pf.menuOpen, true, 'txt 标签下字体下拉能展开');
+    eq(pf.pending.docFont, 'msyh', '只选中未应用时 docFont 不变');
+    eq(pf.pending.applyDisabled, false, '选中后「应用字体」可点');
+    eq(pf.after.docFont, 'simsun', '点「应用字体」后 docFont 写为 simsun');
+    ok(pf.after.font.includes('SimSun'), `纯文本代码区实际用上宋体（${pf.after.font}）`);
+    eq(pf.after.lhRatio, 1.8, '换字体后纯文本行高仍固定 1.8');
+    ok(pf.after.varFont.includes('SimSun'), '--doc-font-family 同步为宋体');
+    eq(pf.pyInfo.isPlain, false, 'py 的代码视图不带 is-plain');
+    ok(pf.pyInfo.font.includes('Cascadia') || pf.pyInfo.font.includes('Consolas'), `py 代码区仍为等宽字体（${pf.pyInfo.font}）`);
+    eq(pf.pyInfo.fontDisabled, true, 'py 标签下字体触发器仍置灰');
+    eq(pf.restored, 'msyh', '测试结束后已还原默认字体');
+
+    // 全目录查找：第 4 步起把代码 / 配置 / 纯文本纳入范围（图片仍不搜）
+    const fsearch = await evaluate(`(async () => {
+      const F = await import('./js/filesearch.js');
+      await F.runFolderSearch('print');
+      await new Promise((r) => setTimeout(r, 900));
+      const box = document.querySelector('#fsearch');
+      const txt = box ? box.textContent : '';
+      const r = { hasPy: txt.includes('script.py'), hasPng: txt.includes('logo.png'), head: txt.slice(0, 80) };
+      F.closeFolderSearch();
+      return r;
+    })()`);
+    eq(fsearch.hasPy, true, '全目录查找能命中 py 文件里的内容');
+    eq(fsearch.hasPng, false, '全目录查找不搜图片');
+
+    // 300 份名额的分配：md 必须优先，代码只吃剩余。
+    // 回归场景——lib/ 排序在 notes/ 之前，500 个 .py 会把 40 份 .md 整个挤出前 300 份，
+    // 表现是「改动前能搜到的 md 现在一份都搜不到」，而面板只提示「只检索了前 300 份」。
+    // 断言看真实读盘记录，不看结果面板：面板只反映「读了且命中」的，漏掉「没读到」的那部分。
+    const quota = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const F = await import('./js/filesearch.js');
+      const keep = S.state.entries;
+      const synth = {};
+      const entries = [];
+      for (let i = 0; i < 500; i++) {
+        const rel = 'lib/m' + String(i).padStart(3, '0') + '.py';
+        const path = 'C:/e2e/' + rel;
+        synth[path.toLowerCase()] = 'print("zzz")';
+        entries.push({ path, rel, size: 20, mtime: 1765000000000 });
+      }
+      for (let i = 0; i < 40; i++) {
+        const rel = 'notes/n' + String(i).padStart(3, '0') + '.md';
+        const path = 'C:/e2e/' + rel;
+        synth[path.toLowerCase()] = 'zzz';
+        entries.push({ path, rel, size: 20, mtime: 1765000000000 });
+      }
+      window.__E2E_SYNTH_TEXT__ = synth;
+      window.__E2E_SYNTH_READ__ = [];
+      S.state.entries = entries;
+      try {
+        await F.runFolderSearch('zzz');
+        const read = window.__E2E_SYNTH_READ__;
+        const box = document.querySelector('#fsearch');
+        const note = [...box.querySelectorAll('.fs-empty')].map((n) => n.textContent).join(' | ');
+        const names = [...box.querySelectorAll('.fr-item .fr-name')].map((n) => n.textContent);
+        return {
+          readMd: read.filter((p) => /\\.md$/i.test(p)).length,
+          readPy: read.filter((p) => /\\.py$/i.test(p)).length,
+          hitMd: names.filter((n) => /\\.md$/i.test(n)).length,
+          note,
+        };
+      } finally {
+        S.state.entries = keep;
+        delete window.__E2E_SYNTH_TEXT__;
+        window.__E2E_SYNTH_READ__ = [];
+        F.closeFolderSearch();
+      }
+    })()`);
+    eq(quota.readMd, 40, '300 份名额里 40 份 md 全部被检索（不再被代码挤掉）');
+    eq(quota.readPy, 260, '代码文件只吃剩余名额（300 - 40）');
+    eq(quota.hitMd, 40, '40 份 md 全部出现在结果里');
+    ok(quota.note.includes('Markdown 已全部检索'), '截断提示说清漏掉的是代码而非 md');
+    ok(quota.note.includes('260/500'), '截断提示给出代码的检索份数 / 总份数');
+
+    console.log('\n[图片查看器]');
+    // 图片标签走独立渲染分支：绝不 readText（会读成乱码），正文区换成 #imgview。
+    const iv = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const T = await import('./js/tabs.js');
+      const before = window.__E2E_CALLS__.filter((c) => c === 'read_text').length;
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await new Promise((r) => setTimeout(r, 200));
+      const box = document.querySelector('#imgview');
+      const img = box ? box.querySelector('.iv-img') : null;
+      return {
+        readTextDelta: window.__E2E_CALLS__.filter((c) => c === 'read_text').length - before,
+        boxHidden: box ? box.hidden : null,
+        scrollerHidden: document.querySelector('#scroller').hidden,
+        hasImg: !!img,
+        imgSrc: img ? img.src.slice(0, 30) : '',
+        barButtons: box ? [...box.querySelectorAll('.iv-bar [data-iv]')].map((b) => b.dataset.iv) : [],
+        infoShadow: (() => {
+          const el = box && box.querySelector('.iv-info');
+          return el ? getComputedStyle(el).boxShadow : '';
+        })(),
+        infoStyle: (() => {
+          const n = box && box.querySelector('.iv-name');
+          const m = box && box.querySelector('.iv-meta');
+          if (!n || !m) return null;
+          const ns = getComputedStyle(n), ms = getComputedStyle(m);
+          return {
+            text: n.textContent + m.textContent,
+            nameText: n.textContent,
+            metaText: m.textContent,
+            nameSize: ns.fontSize,
+            metaSize: ms.fontSize,
+            nameColor: ns.color,
+            metaColor: ms.color,
+          };
+        })(),
+        pct: box && box.querySelector('.iv-pct') ? box.querySelector('.iv-pct').textContent : '',
+        hasStage: !!(box && box.querySelector('.iv-stage')),
+        // 尺寸与阴影要验真实渲染值：CSS 规则写对 ≠ 生效（flex 压缩 / 变量缺失都会让它退回旧值）
+        navRect: (() => {
+          const n = box && box.querySelector('.iv-nav');
+          if (!n) return null;
+          const r = n.getBoundingClientRect();
+          return {
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+            shadow: getComputedStyle(n).boxShadow,
+            disabled: n.disabled,
+          };
+        })(),
+        barRect: (() => {
+          const b = box && box.querySelector('.iv-bar');
+          if (!b) return null;
+          const r = b.getBoundingClientRect();
+          const cs = getComputedStyle(b);
+          return {
+            h: Math.round(r.height),
+            shadow: cs.boxShadow,
+            // 边框宽度会被吸附到设备像素（DPR 1.5 时 1px 报 0.667px），
+            // 所以只断言「有实线边框」+ 颜色，宽度交给视觉
+            borderStyle: cs.borderTopStyle,
+            borderColor: cs.borderTopColor,
+            borderWidth: parseFloat(cs.borderTopWidth),
+          };
+        })(),
+        // 大纲 / 搜索 / 网络条在图片标签下必须收起或置灰
+        outlineDisabled: document.querySelector('#btn-outline').disabled,
+        searchDisabled: document.querySelector('#btn-search').disabled,
+        netbarHidden: document.querySelector('#netbar').hidden,
+        tabTitle: S.state.session.tabs.some((t) => t.path.endsWith('logo.png')),
+        // 参照物：文档区右下角「回到顶部」箭头的阴影，图片查看器要与它一致
+        backTopShadow: (() => {
+          const t = document.querySelector('.back-top');
+          return t ? getComputedStyle(t).boxShadow : '';
+        })(),
+      };
+    })()`);
+    eq(iv.readTextDelta, 0, '图片标签不触发 read_text（不会把二进制读成乱码）');
+    eq(iv.boxHidden, false, '查看器容器可见');
+    eq(iv.scrollerHidden, true, '文档滚动容器让位给查看器');
+    eq(iv.hasImg, true, '查看器里有 <img>');
+    eq(iv.hasStage, true, '查看器有棋盘格舞台');
+    ok(iv.imgSrc.startsWith('data:image/png'), '图片走 image_src 通道拿到可加载 URL');
+    eq(iv.barButtons.join(','), 'fit,one,out,in,reset', '工具条按钮齐全（适应/1:1/缩小/放大/还原）');
+    ok(iv.infoStyle, '信息牌拆成文件名与元信息两段');
+    eq(iv.infoStyle.nameText, 'logo.png', '信息牌第一段是文件名');
+    eq(iv.infoStyle.nameSize, '12px', '文件名与元信息同为 12px（手动去掉字号差）');
+    eq(iv.infoStyle.metaSize, '12px', '元信息保持 12px');
+    ok(!iv.infoStyle.metaText.includes('大小') && /· \d+(?:\.\d+)? (?:B|KB|MB|GB)/.test(iv.infoStyle.metaText), `元信息直接显示体积、无「大小」字样（${iv.infoStyle.metaText}）`);
+    ok(iv.infoStyle.metaText.includes('宽高') && /\d+ × \d+/.test(iv.infoStyle.metaText), `元信息含宽高（${iv.infoStyle.metaText}）`);
+    ok(iv.infoStyle.nameColor !== iv.infoStyle.metaColor, `文件名颜色比元信息深一档（${iv.infoStyle.nameColor} vs ${iv.infoStyle.metaColor}）`);
+    ok(/^\d+%$/.test(iv.pct), '工具条显示缩放百分比');
+    eq(iv.outlineDisabled, true, '图片标签下大纲按钮置灰');
+    eq(iv.searchDisabled, true, '图片标签下搜索按钮置灰（图片里没有可搜文本）');
+    eq(iv.netbarHidden, true, '图片标签下不显示网络资源条');
+    eq(iv.tabTitle, true, '图片开出了标签');
+
+    // 尺寸与阴影：验真实渲染值，不验 CSS 文本（规则写对 ≠ 生效）
+    // 箭头尺寸：主人手动从 80px 调到 60px（实测后觉得 80 太大），断言跟随实际值。
+    // 尺寸用 getBoundingClientRect，不受 DPR 吸附影响。
+    ok(iv.navRect, '查看器里有翻页箭头');
+    eq(iv.navRect.w, 60, '翻页箭头渲染宽度 60px');
+    eq(iv.navRect.h, 60, '翻页箭头渲染高度 60px');
+    ok(iv.navRect && iv.navRect.shadow && iv.navRect.shadow !== 'none', '箭头带阴影（禁用态也保留，见 CSS 注释）');
+    ok(iv.barRect && iv.barRect.h >= 40, `工具条已放大（渲染高度 ${iv.barRect ? iv.barRect.h : '?'}px）`);
+    ok(iv.barRect && iv.barRect.shadow && iv.barRect.shadow !== 'none', '工具条带阴影');
+    // 阴影统一：箭头与工具条的阴影必须与文档区 .back-top 完全一致（都是 0 2px 10px rgba(0, 0, 0, .12)）
+    ok(iv.backTopShadow && iv.backTopShadow.includes('rgba(0, 0, 0, 0.12)'), `回到顶部箭头阴影为轻阴影（${iv.backTopShadow}）`);
+    eq(iv.navRect.shadow, iv.backTopShadow, '图片翻页箭头阴影与回到顶部箭头一致');
+    eq(iv.barRect.shadow, iv.backTopShadow, '图片工具条阴影与回到顶部箭头一致');
+    eq(iv.infoShadow, 'rgba(0, 0, 0, 0.12) 0px 0px 8px 0px', '图片信息牌带轻阴影（手动微调为 0 0 8px）');
+    ok(iv.barRect && iv.barRect.borderStyle === 'solid' && iv.barRect.borderWidth > 0,
+      `工具条有实线边框（${iv.barRect ? iv.barRect.borderWidth + 'px ' + iv.barRect.borderColor : '?'}）`);
+
+    // 窄容器：工具条不能被挤到按钮文字换行，也不能溢出容器。
+    // 旧实现用 left:50% + translateX 居中——绝对定位的收缩宽度上限是「容器宽 − left」，
+    // 工具条被永久卡在半宽以内，按钮被压窄、「适应窗口」折成两行。这组断言盯的就是这件事。
+    const ivBar = await evaluate(`(async () => {
+      const box = document.querySelector('#imgview');
+      const bar = box.querySelector('.iv-bar');
+      const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const measure = () => {
+        const br = box.getBoundingClientRect();
+        const r = bar.getBoundingClientRect();
+        const btns = [...bar.querySelectorAll('button')];
+        return {
+          boxW: Math.round(br.width),
+          barLeft: Math.round(r.left - br.left),
+          barW: Math.round(r.width),
+          barH: Math.round(r.height),
+          overflowX: Math.round(r.right - br.right),
+          btnH: btns.map((b) => Math.round(b.getBoundingClientRect().height)),
+          btnW: btns.map((b) => Math.round(b.getBoundingClientRect().width)),
+          nowrap: btns.every((b) => getComputedStyle(b).whiteSpace === 'nowrap'),
+        };
+      };
+      const setW = async (w) => {
+        if (w === null) { box.style.flex = ''; box.style.width = ''; }
+        else { box.style.flex = '0 0 ' + w + 'px'; box.style.width = w + 'px'; }
+        await raf2();
+      };
+      const out = {};
+      try {
+        out.wide = measure();
+        await setW(480); out.mid = measure();
+        await setW(320); out.narrow = measure();
+        await setW(240); out.tiny = measure();
+      } finally {
+        await setW(null);
+      }
+      out.restored = measure();
+      return out;
+    })()`);
+    const wideBtnH = Math.max(...ivBar.wide.btnH);
+    ok(ivBar.wide.btnH.every((h) => h <= 40), `宽态按钮单行（高度 ${ivBar.wide.btnH.join('/')}）`);
+    for (const [label, m] of [['480px', ivBar.mid], ['320px', ivBar.narrow], ['240px', ivBar.tiny]]) {
+      ok(m.overflowX <= 0 && m.barLeft >= 0,
+        `${label}：工具条完整落在容器内（左 ${m.barLeft} / 宽 ${m.barW} / 容器 ${m.boxW}）`);
+      ok(m.btnH.every((h) => h <= wideBtnH + 1),
+        `${label}：按钮保持单行不折字（高度 ${m.btnH.join('/')}，宽态 ${ivBar.wide.btnH.join('/')}）`);
+      ok(m.barH <= 100, `${label}：工具条最多两行（高 ${m.barH}px）`);
+    }
+    ok(ivBar.wide.nowrap && ivBar.tiny.nowrap, '按钮设了 white-space: nowrap');
+    eq(ivBar.restored.barW, ivBar.wide.barW, '恢复容器宽度后工具条回到原样');
+
+    // 工具条交互：放大 / 1:1 / 适应窗口 / 还原 都要真的改 transform。
+    // 夹具是 1×1 的 png，点「适应窗口」会直接顶到 800% 上限——此时再放大被钳制、
+    // 百分比不变是**正确**行为，所以上限本身也断言上。
+    const ivZoom = await evaluate(`(() => {
+      const box = document.querySelector('#imgview');
+      const img = box.querySelector('.iv-img');
+      const pct = () => box.querySelector('.iv-pct').textContent;
+      const tf = () => img.style.transform;
+      const click = (a) => box.querySelector('[data-iv="' + a + '"]').click();
+      const isOn = (a) => box.querySelector('[data-iv="' + a + '"]').classList.contains('is-on');
+      const out = { init: pct(), initTf: tf(), initOneOn: isOn('one'), initFitOn: isOn('fit') };
+      click('in'); out.afterIn = pct(); out.afterInTf = tf();
+      click('out'); out.afterOut = pct();
+      click('fit'); out.fit = pct(); out.fitOn = isOn('fit');
+      click('in'); out.fitIn = pct();
+      click('one'); out.one = pct(); out.oneOn = isOn('one');
+      click('out'); out.oneOut = pct();
+      click('reset'); out.reset = pct();
+      return out;
+    })()`);
+    eq(ivZoom.init, '100%', '默认按实际大小打开（1:1，不是适应窗口）');
+    eq(ivZoom.initOneOn, true, '默认高亮「1:1」');
+    eq(ivZoom.initFitOn, false, '默认不高亮「适应窗口」');
+    eq(ivZoom.afterIn, '112%', '点放大 100% → 112%');
+    ok(ivZoom.afterInTf.includes('scale'), '放大后 transform 带 scale');
+    eq(ivZoom.afterOut, '100%', '点缩小回到 100%');
+    eq(ivZoom.fit, '800%', '点适应窗口：1×1 夹具顶到 800% 上限');
+    eq(ivZoom.fitOn, true, '适应窗口后「适应窗口」高亮');
+    eq(ivZoom.fitIn, '800%', '已在上限时放大被钳制（百分比不再变）');
+    eq(ivZoom.one, '100%', '点 1:1 回到原始尺寸');
+    eq(ivZoom.oneOn, true, '点 1:1 后「1:1」高亮');
+    eq(ivZoom.oneOut, '89%', '1:1 状态下缩小有变化');
+    // 还原 = 回到打开时的自动判断。1×1 夹具比显示区小 → 判为 1:1（不是适应窗口）。
+    // 大图会判为「适应」，下面的大图用例里另有断言，两条合起来才证明它是「判断」而非硬编码。
+    eq(ivZoom.reset, '100%', '点还原回到打开时的自动判断（1×1 小图 → 1:1，而非适应窗口）');
+
+    // 默认模式按「图片尺寸 vs 显示区」自动判断：小图 1:1（放大只会糊），
+    // 大图适应窗口（1:1 会被截断，而图片视图里没有横向滚动条可救）。
+    // 默认夹具是 1×1，必须换更大的图才能验到大图分支——用带 width/height 的 SVG，
+    // 这样 naturalWidth 有值（与「无内在尺寸的 SVG」那条分支不同）。
+    console.log('\n[图片默认模式：按尺寸自动判断]');
+    const ivAuto = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const box = document.querySelector('#imgview');
+      const p = ${JSON.stringify(E2E_ROOT + '/logo.png')};
+      const key = ${JSON.stringify((E2E_ROOT + '/logo.png').replaceAll('\\', '/').toLowerCase())};
+      const svg = (w, h) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h +
+        '"><rect width="' + w + '" height="' + h + '" fill="#9aa"/></svg>'
+      );
+      const snap = () => {
+        const stage = box.querySelector('.iv-stage');
+        const img = box.querySelector('.iv-img');
+        const sr = stage.getBoundingClientRect();
+        const ir = img.getBoundingClientRect();
+        return {
+          natW: img.naturalWidth,
+          natH: img.naturalHeight,
+          pct: box.querySelector('.iv-pct').textContent,
+          fitOn: box.querySelector('[data-iv="fit"]').classList.contains('is-on'),
+          oneOn: box.querySelector('[data-iv="one"]').classList.contains('is-on'),
+          shownW: Math.round(ir.width),
+          shownH: Math.round(ir.height),
+          availW: Math.round(sr.width - 48),
+          availH: Math.round(sr.height - 96),
+        };
+      };
+      const reopen = async () => {
+        await T.openTab(p);
+        await new Promise((r) => setTimeout(r, 250));
+        return snap();
+      };
+      const click = (a) => box.querySelector('[data-iv="' + a + '"]').click();
+      const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      // 收窄显示区：fitScale() 读的是 .iv-stage 的 rect，而它是 absolute + inset:0，
+      // 改 #imgview 的宽高对它无效（实测 shrink 没生效，那条断言会被跳过）。
+      const shrink = async () => {
+        box.querySelector('.iv-stage').style.inset = '0 400px 0 0';
+        window.dispatchEvent(new Event('resize'));
+        await raf2();
+      };
+      const restore = () => {
+        const st = box.querySelector('.iv-stage');
+        if (st) st.style.inset = '';
+      };
+      const out = {};
+      try {
+        window.__E2E_IMG_SRC__ = { [key]: svg(2000, 1500) };
+        out.big = await reopen();
+        // 自动判断的视图：窗口变了必须重新判断
+        await shrink();
+        out.autoShrunk = snap();
+        restore();
+        // 还原 = 回到自动判断（大图 → 适应窗口），不是硬编码 1:1
+        click('one'); out.bigOne = snap().pct;
+        click('reset'); out.bigReset = snap();
+        // 手动调过之后，窗口变化不该覆盖用户刚调好的视图。
+        // 必须用 free（缩放过）来测：1:1 的比例恒为 100%，「重算了」和「没重算」
+        // 结果一样，断言是假绿。
+        click('one');
+        click('in');
+        out.manualBefore = snap().pct;
+        await shrink();
+        out.manualShrunk = snap();
+        restore();
+
+        window.__E2E_IMG_SRC__ = { [key]: svg(8000, 6000) };
+        out.huge = await reopen();
+        // 超大图：自动适应必须突破 MIN_SCALE（0.25），否则等于没适应
+        click('in'); out.hugeIn = snap().pct;
+      } finally {
+        window.__E2E_IMG_SRC__ = null;
+        restore();
+      }
+      return out;
+    })()`);
+    ok(ivAuto.big.natW === 2000 && ivAuto.big.natH === 1500, `大图夹具尺寸正确（${ivAuto.big.natW}×${ivAuto.big.natH}）`);
+    eq(ivAuto.big.fitOn, true, '大图默认走「适应窗口」');
+    eq(ivAuto.big.oneOn, false, '大图默认不高亮「1:1」');
+    ok(parseInt(ivAuto.big.pct, 10) < 100, `大图默认比例小于 100%（${ivAuto.big.pct}）`);
+    ok(ivAuto.big.shownW <= ivAuto.big.availW + 2 && ivAuto.big.shownH <= ivAuto.big.availH + 2,
+      `大图完整放进可用区（渲染 ${ivAuto.big.shownW}×${ivAuto.big.shownH} / 可用 ${ivAuto.big.availW}×${ivAuto.big.availH}）`);
+    // 自动判断的视图要跟着窗口重新判断。
+    // 断言 availW 确实变小了——否则「比例变了」可能只是别的原因，证明不了重新判断。
+    ok(ivAuto.autoShrunk.availW < ivAuto.big.availW,
+      `收窄显示区生效（可用宽 ${ivAuto.big.availW} → ${ivAuto.autoShrunk.availW}）`);
+    ok(parseInt(ivAuto.autoShrunk.pct, 10) < parseInt(ivAuto.big.pct, 10),
+      `窗口变小后自动重新判断（${ivAuto.big.pct} → ${ivAuto.autoShrunk.pct}）`);
+    eq(ivAuto.bigOne, '100%', '大图上点 1:1 回到原始尺寸');
+    eq(ivAuto.bigReset.fitOn, true, '大图上点还原回到自动判断（适应窗口），不是硬编码 1:1');
+    eq(ivAuto.manualShrunk.pct, ivAuto.manualBefore,
+      `手动缩放后窗口变化不覆盖（仍是用户调的 ${ivAuto.manualBefore}）`);
+    ok(ivAuto.huge.natW === 8000, `超大图夹具尺寸正确（${ivAuto.huge.natW}×${ivAuto.huge.natH}）`);
+    ok(parseInt(ivAuto.huge.pct, 10) < 25,
+      `超大图自动适应突破 MIN_SCALE 下限（${ivAuto.huge.pct}，夹住就等于没适应）`);
+    ok(parseInt(ivAuto.hugeIn, 10) < 25,
+      `超大图放大不会被下限一把拽回 25%（${ivAuto.hugeIn}）`);
+
+    // 切回文档标签：查看器必须让位，否则两个容器叠在一起
+    const ivBack = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await new Promise((r) => setTimeout(r, 200));
+      const box = document.querySelector('#imgview');
+      return {
+        boxHidden: box.hidden,
+        boxEmpty: box.children.length === 0,
+        scrollerHidden: document.querySelector('#scroller').hidden,
+        docVisible: !document.querySelector('#doc').hidden,
+        docHasText: document.querySelector('#doc').textContent.length > 0,
+        searchDisabled: document.querySelector('#btn-search').disabled,
+      };
+    })()`);
+    eq(ivBack.boxHidden, true, '切回文档后查看器收起');
+    eq(ivBack.boxEmpty, true, '切回文档后查看器 DOM 清空');
+    eq(ivBack.scrollerHidden, false, '切回文档后滚动容器恢复');
+    eq(ivBack.docVisible, true, '切回文档后正文可见');
+    eq(ivBack.docHasText, true, '切回文档后正文有内容');
+    eq(ivBack.searchDisabled, false, '切回文档后搜索按钮恢复可用');
+
+    // 图片读不出来时的错误态：工具条收起（没图可缩放），但**翻页箭头必须留着**——
+    // 这张坏了不代表左右两张也坏，收起箭头等于把用户卡在这张图上。
+    // 断言看真实渲染尺寸（rect 宽度 > 0），不看 DOM 里有没有节点：
+    // 节点在但被 CSS 藏掉，肉眼同样看不见。
+    console.log('\n[图片加载失败：错误态]');
+    const ivErr = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      window.__E2E_IMG_FAIL_ALL__ = true;
+      try {
+        await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+        await new Promise((r) => setTimeout(r, 300));
+        const box = document.querySelector('#imgview');
+        const err = box.querySelector('.iv-err');
+        const bar = box.querySelector('.iv-bar');
+        const prev = box.querySelector('.iv-prev');
+        const next = box.querySelector('.iv-next');
+        const vis = (el) => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return { w: Math.round(r.width), h: Math.round(r.height), display: cs.display, visibility: cs.visibility };
+        };
+        return {
+          errText: err ? err.textContent : '',
+          barHidden: bar ? bar.hidden : null,
+          barVis: vis(bar),
+          prevVis: vis(prev),
+          nextVis: vis(next),
+          prevDisabled: prev ? prev.disabled : null,
+          nextDisabled: next ? next.disabled : null,
+        };
+      } finally {
+        window.__E2E_IMG_FAIL_ALL__ = false;
+      }
+    })()`);
+    ok(ivErr.errText.includes('图片无法显示'), '读不出来时给出明确提示');
+    eq(ivErr.barHidden, true, '错误态收起工具条（没有图可缩放）');
+    ok(ivErr.prevVis && ivErr.prevVis.w > 0 && ivErr.prevVis.display !== 'none',
+      `错误态仍留着上一张箭头（渲染宽度 ${ivErr.prevVis ? ivErr.prevVis.w : '?'}px）`);
+    ok(ivErr.nextVis && ivErr.nextVis.w > 0 && ivErr.nextVis.display !== 'none',
+      '错误态仍留着下一张箭头');
+    // 箭头在 box 下与 bar 平级，所以 bar.hidden 动不到它们——这正是「不卡住」的实现依据
+    eq(ivErr.prevDisabled, false, '错误态下可用的箭头仍可点（logo 不是第一张）');
+
+    // 大纲栏在图片标签下必须**收起**（不只是按钮置灰）：此前 applyOutline 只看
+    // 「有没有活动标签」，而图片标签是有 active 的，于是文档里开过大纲的话，
+    // 切到图片时右侧会留一条 220px 的空栏。
+    console.log('\n[图片标签下大纲栏收起]');
+    const ol = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const O = await import('./js/outline.js');
+      const T = await import('./js/tabs.js');
+      const box = document.querySelector('#outline');
+      const btn = document.querySelector('#btn-outline');
+
+      // 先在文档标签下把大纲打开——这是复现前提
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      O.setOutline(true);
+      await new Promise((r) => setTimeout(r, 120));
+      const docOpen = { hidden: box.hidden, items: box.querySelectorAll('.oitem').length, setting: S.state.settings.outline };
+
+      // 切到图片：侧栏必须收起，按钮置灰
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await new Promise((r) => setTimeout(r, 200));
+      const onImg = {
+        hidden: box.hidden,
+        btnDisabled: btn.disabled,
+        width: Math.round(box.getBoundingClientRect().width),
+        setting: S.state.settings.outline,
+      };
+
+      // 图片标签下按 Ctrl+\：不得静默改掉长期偏好
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '\\\\', ctrlKey: true, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 80));
+      const afterKey = { hidden: box.hidden, setting: S.state.settings.outline };
+
+      // 切回文档：原开关值必须原样恢复，侧栏重新出现
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await new Promise((r) => setTimeout(r, 200));
+      const backDoc = {
+        hidden: box.hidden,
+        items: box.querySelectorAll('.oitem').length,
+        btnDisabled: btn.disabled,
+        setting: S.state.settings.outline,
+      };
+
+      O.setOutline(false);   // 收尾，别把后续断言的初始状态弄脏
+      return { docOpen, onImg, afterKey, backDoc };
+    })()`);
+    eq(ol.docOpen.hidden, false, '文档标签下打开大纲后侧栏可见');
+    ok(ol.docOpen.items > 0, '文档标签下大纲有条目');
+    eq(ol.onImg.hidden, true, '切到图片后大纲侧栏收起');
+    eq(ol.onImg.width, 0, '图片标签下大纲侧栏不占宽度（不是只清空内容）');
+    eq(ol.onImg.btnDisabled, true, '图片标签下大纲按钮置灰');
+    eq(ol.onImg.setting, true, '图片标签不改动长期偏好（outline 仍为 true）');
+    eq(ol.afterKey.hidden, true, '图片标签下按 Ctrl+\\ 侧栏仍收起');
+    eq(ol.afterKey.setting, true, '图片标签下按 Ctrl+\\ 不静默改掉偏好');
+    eq(ol.backDoc.hidden, false, '切回文档后大纲侧栏恢复');
+    ok(ol.backDoc.items > 0, '切回文档后大纲条目恢复');
+    eq(ol.backDoc.btnDisabled, false, '切回文档后大纲按钮恢复可用');
+    eq(ol.backDoc.setting, true, '切回文档后偏好仍是 true（图片没有改掉它）');
+
+    console.log('\n[图片翻页与每目录单标签]');
+    // 夹具：根目录 banner.png / icon.svg / logo.png（排序后 logo 是最后一张），
+    // 另有一个 assets/shot.png 用来验证跨目录互不干扰。
+    const pg = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = document.querySelector('#imgview');
+      const nav = () => {
+        const p = box.querySelector('.iv-prev');
+        const n = box.querySelector('.iv-next');
+        return {
+          prevDisabled: p ? p.disabled : null,
+          nextDisabled: n ? n.disabled : null,
+          pos: box.querySelector('.iv-pos') ? box.querySelector('.iv-pos').textContent : null,
+          hasArrows: !!p && !!n,
+        };
+      };
+      const imgTabs = () => S.state.session.tabs.filter((t) => /\\.(png|svg)$/i.test(t.path));
+      const activeIs = (name) => !!S.state.session.active && S.state.session.active.endsWith(name);
+
+      // 打开最后一张：下一张必须禁用（到头不循环）
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(220);
+      const atLast = { ...nav(), active: S.state.session.active, tabCount: imgTabs().length };
+
+      // 禁用箭头不能把事件漏给下面的 stage：命中点必须仍是箭头本身（旧实现给禁用态写了
+      // pointer-events: none，箭头一禁用就变成透明，双击穿透过去触发了 stage 的放大/还原）。
+      const nEl = box.querySelector('.iv-next');
+      const nr = nEl.getBoundingClientRect();
+      const nx = nr.left + nr.width / 2;
+      const ny = nr.top + nr.height / 2;
+      const hit = document.elementFromPoint(nx, ny);
+      const pctEl = box.querySelector('.iv-pct');
+      const zoomBefore = pctEl ? pctEl.textContent : '';
+      if (hit) hit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: nx, clientY: ny }));
+      await wait(150);
+      const arrowHit = {
+        pointerEvents: getComputedStyle(nEl).pointerEvents,
+        hitIsArrow: !!hit && (hit === nEl || nEl.contains(hit)),
+        hitClass: hit ? hit.className : '',
+        zoomBefore,
+        zoomAfter: pctEl ? pctEl.textContent : '',
+      };
+
+      // 往回翻一张：icon.svg，且标签数不变（同目录复用标签）
+      await T.stepImage(-1);
+      await wait(220);
+      const back1 = { ...nav(), active: S.state.session.active, tabCount: imgTabs().length };
+
+      // 再往回：banner.png，这次该是第一张，左箭头禁用
+      await T.stepImage(-1);
+      await wait(220);
+      const back2 = { ...nav(), active: S.state.session.active, tabCount: imgTabs().length };
+
+      // 往前翻回 logo.png（走完一个来回，路径必须能原样回到最后一张）
+      await T.stepImage(1);
+      await wait(220);
+      await T.stepImage(1);
+      await wait(220);
+      const fwd2 = { ...nav(), active: S.state.session.active, tabCount: imgTabs().length };
+
+      // 到头再往前：stepImage 应返回 false，状态不变
+      const pastEnd = await T.stepImage(1);
+      await wait(150);
+      const afterPast = { active: S.state.session.active, tabCount: imgTabs().length };
+
+      // 打开另一个目录的图：必须**新开**一个标签，而不是抢走根目录那个
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/assets/shot.png')});
+      await wait(220);
+      const other = { ...nav(), active: S.state.session.active, tabCount: imgTabs().length };
+
+      // 该目录只有一张：两个箭头都禁用
+      const otherNav = nav();
+
+      // 切回根目录那个标签：它还停在 logo.png，没被别的目录翻页带走
+      const rootTab = imgTabs().find((t) => t.path.endsWith('logo.png'));
+      return {
+        atLast, arrowHit, back1, back2, fwd2, pastEnd, afterPast, other, otherNav,
+        rootTabKept: !!rootTab,
+        title: document.title,
+      };
+    })()`);
+    eq(pg.atLast.hasArrows, true, '查看器有左右翻页箭头');
+    eq(pg.atLast.nextDisabled, true, '最后一张时下一张禁用（到头不循环）');
+    eq(pg.atLast.prevDisabled, false, '最后一张时上一张可用');
+    eq(pg.atLast.pos, '3 / 3', '位置计数显示 3 / 3');
+    eq(pg.arrowHit.pointerEvents, 'auto', '禁用箭头保留命中区域（不写 pointer-events: none）');
+    eq(pg.arrowHit.hitIsArrow, true, '最后一张时箭头中心仍命中箭头本身，而非下面的图片');
+    eq(pg.arrowHit.zoomAfter, pg.arrowHit.zoomBefore, '双击禁用箭头不触发图片放大/还原');
+    ok(pg.back1.active.endsWith('icon.svg'), '往回翻到 icon.svg');
+    eq(pg.back1.tabCount, 1, '同目录翻页不新增标签（复用同一个）');
+    eq(pg.back1.pos, '2 / 3', '翻页后位置计数更新为 2 / 3');
+    ok(pg.back2.active.endsWith('banner.png'), '再往回翻到 banner.png');
+    eq(pg.back2.prevDisabled, true, '第一张时上一张禁用');
+    eq(pg.back2.tabCount, 1, '同目录翻页始终只有一个图片标签');
+    ok(pg.fwd2.active.endsWith('logo.png'), '往前翻两下回到 logo.png');
+    eq(pg.fwd2.tabCount, 1, '来回翻页后标签数仍为 1');
+    eq(pg.pastEnd, false, '到头再往前 stepImage 返回 false');
+    ok(pg.afterPast.active.endsWith('logo.png'), '到头后当前图不变');
+    eq(pg.other.tabCount, 2, '另一个目录的图片新开标签（跨目录并存）');
+    ok(pg.other.active.endsWith('shot.png'), '切到 assets/shot.png');
+    eq(pg.otherNav.prevDisabled, true, '单图目录上一张禁用');
+    eq(pg.otherNav.nextDisabled, true, '单图目录下一张禁用');
+    eq(pg.rootTabKept, true, '根目录那个图片标签没被别的目录翻页带走');
+    eq(pg.title, '图片预览 — 轻瞄', '图片预览时窗口标题固定为「图片预览 — 轻瞄」');
+
+    // 方向键翻页：焦点在正文区时生效；在左树里不抢（那是左树的移动键）
+    const keyNav = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(200);
+      const fire = (key, target) => {
+        (target || document.body).dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      };
+      const before = S.state.session.active;
+      fire('ArrowLeft');
+      await wait(220);
+      const afterLeft = S.state.session.active;
+
+      // 焦点在左树内：方向键归左树，图片不该跟着翻
+      const tree = document.querySelector('#tree');
+      const inTree = S.state.session.active;
+      fire('ArrowRight', tree);
+      await wait(200);
+      const afterTree = S.state.session.active;
+
+      // 焦点在输入框：也不该翻
+      const inp = document.querySelector('#filter');
+      const inInput = S.state.session.active;
+      fire('ArrowLeft', inp);
+      await wait(200);
+      const afterInput = S.state.session.active;
+
+      return { before, afterLeft, inTree, afterTree, inInput, afterInput };
+    })()`);
+    ok(keyNav.before.endsWith('logo.png'), '方向键测试起点为 logo.png');
+    ok(keyNav.afterLeft.endsWith('icon.svg'), '按 ← 翻到上一张');
+    eq(keyNav.afterTree, keyNav.inTree, '焦点在左树时方向键不翻页（左树自己要用）');
+    eq(keyNav.afterInput, keyNav.inInput, '焦点在输入框时方向键不翻页（不抢打字）');
+
+    console.log('\n[音视频标签]');
+    // 媒体标签走独立分支：不 read_text、收起 #scroller / #doc，挂原生 <video>/<audio>。
+    const mv = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const I = await import('./js/filetypes.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const CLIP = ${JSON.stringify(E2E_ROOT + '/clip.mp4')};
+      const VOICE = ${JSON.stringify(E2E_ROOT + '/voice.mp3')};
+      const SHOT = ${JSON.stringify(E2E_ROOT + '/assets/shot.mp4')};
+
+      // 起点：先开一份普通 md，确认切到媒体时文本容器的状态
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await wait(200);
+      const readBefore = cnt('read_text');
+      const mediaBefore = cnt('media_src');
+      await T.openTab(CLIP);
+      await wait(300);
+      const box = document.querySelector('#mediaview');
+      const el = box ? box.querySelector('.mv-player') : null;
+      const video = {
+        active: String(S.state.session.active || ''),
+        readDelta: cnt('read_text') - readBefore,
+        mediaCalls: cnt('media_src') - mediaBefore,
+        boxHidden: box ? box.hidden : null,
+        scrollerHidden: document.querySelector('#scroller').hidden,
+        docHidden: document.querySelector('#doc').hidden,
+        tag: el ? el.tagName : '',
+        controls: el ? el.controls : null,
+        volume: el ? el.volume : null,
+        autoplay: el ? el.autoplay : null,
+        preload: el ? el.getAttribute('preload') : '',
+        info: box && box.querySelector('.mv-info') ? box.querySelector('.mv-info').textContent : '',
+        infoStyle: (() => {
+          const n = box && box.querySelector('.mv-name');
+          const m = box && box.querySelector('.mv-meta');
+          if (!n || !m) return null;
+          const ns = getComputedStyle(n), ms = getComputedStyle(m);
+          return { nameText: n.textContent, metaText: m.textContent, nameSize: ns.fontSize, metaSize: ms.fontSize, nameColor: ns.color, metaColor: ms.color };
+        })(),
+        errHidden: box && box.querySelector('.mv-err') ? box.querySelector('.mv-err').hidden : null,
+        tabTitle: (S.state.session.tabs.find((t) => t.path.endsWith('clip.mp4')) || {}).title || '',
+        winTitle: document.title,
+        searchDisabled: document.querySelector('#btn-search').disabled,
+        searchTitle: document.querySelector('#btn-search').title,
+        outlineHidden: document.querySelector('#outline').hidden,
+        outlineBtnDisabled: document.querySelector('#btn-outline').disabled,
+        outlineBtnTitle: document.querySelector('#btn-outline').title,
+        netbarHidden: document.querySelector('#netbar').hidden,
+        // 视频黑框阴影应与文档区右下角「回到顶部」箭头一致（同为内容区悬浮件）
+        shadow: el ? getComputedStyle(el).boxShadow : '',
+        backTopShadow: document.querySelector('.back-top') ? getComputedStyle(document.querySelector('.back-top')).boxShadow : '',
+        openable: [I.isOpenable('/x/a.mp4'), I.isOpenable('/x/b.ogg'), I.isMedia('/x/c.mp3'), I.isTextTab('/x/d.mp4'), I.isTextTab('/x/e.md')],
+      };
+
+      // 同目录再开音频：复用同一个标签（不新建），元素换成 <audio>；标签总数不变
+      const tabsBefore = S.state.session.tabs.length;
+      await T.openTab(VOICE);
+      await wait(300);
+      const box2 = document.querySelector('#mediaview');
+      const el2 = box2 ? box2.querySelector('.mv-player') : null;
+      const sameDir = {
+        tabsBefore,
+        tabsAfterSameDir: S.state.session.tabs.length,
+        clipGone: !S.state.session.tabs.some((t) => t.path.endsWith('clip.mp4')),
+        tag: el2 ? el2.tagName : '',
+        active: String(S.state.session.active || ''),
+        tabTitle: (S.state.session.tabs.find((t) => t.path.endsWith('voice.mp3')) || {}).title || '',
+      };
+
+      // 另一个目录：新开一个媒体标签
+      await T.openTab(SHOT);
+      await wait(300);
+      const otherDirTabs = S.state.session.tabs.filter((t) => I.isMedia(t.path)).map((t) => t.path.split('/').pop());
+
+      // 切回 md：媒体查看器必须收起、媒体元素必须从 DOM 摘掉（否则切走后音频继续出声）
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await wait(300);
+      const box3 = document.querySelector('#mediaview');
+      const back = {
+        boxHidden: box3 ? box3.hidden : null,
+        mediaEls: document.querySelectorAll('#mediaview .mv-player').length,
+        scrollerHidden: document.querySelector('#scroller').hidden,
+        docHidden: document.querySelector('#doc').hidden,
+      };
+
+      // 设置面板在媒体标签下四项置灰 + 提示文案
+      await T.openTab(VOICE);
+      await wait(250);
+      const setPanel = document.querySelector('#panel-settings');
+      if (setPanel && setPanel.hidden) document.querySelector('#btn-settings').click();
+      await wait(120);
+      const offRows = [...setPanel.querySelectorAll('.prow.is-off')].map((r) => r.getAttribute('title') || '');
+      const settings = {
+        offCount: offRows.length,
+        allMediaWhy: offRows.length > 0 && offRows.every((t) => t.includes('音视频播放不受此项影响')),
+      };
+      if (setPanel && !setPanel.hidden) document.querySelector('#btn-settings').click();
+
+      // Ctrl+F 在媒体标签下不开搜索栏
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+      await wait(120);
+      const ctrlF = { hidden: document.querySelector('#searchbar').hidden };
+
+      // 清理：关掉本段开出的所有媒体标签（readme 留着给后续用例）
+      for (const p of [VOICE, SHOT]) {
+        await T.closeTab(p);
+        await wait(80);
+      }
+      return { video, sameDir, otherDirTabs, back, settings, ctrlF };
+    })()`);
+    eq(mv.video.readDelta, 0, '打开 mp4 不触发 read_text（二进制不走文本读取）');
+    ok(mv.video.mediaCalls >= 1, '打开 mp4 调用 media_src 登记协议 URL');
+    eq(mv.video.boxHidden, false, '媒体查看器 #mediaview 显示');
+    eq(mv.video.scrollerHidden, true, '#scroller 收起（查看器占满正文区）');
+    eq(mv.video.docHidden, true, '#doc 收起');
+    eq(mv.video.tag, 'VIDEO', 'mp4 挂 <video> 元素');
+    eq(mv.video.controls, true, '<video> 带原生 controls');
+    eq(mv.video.volume, 0.3, '<video> 默认音量 30%（防源文件过响）');
+    eq(mv.video.autoplay, false, '不自动播放');
+    eq(mv.video.preload, 'metadata', 'preload=metadata');
+    ok(mv.video.shadow && mv.video.shadow === mv.video.backTopShadow, `视频播放器黑框阴影与回到顶部箭头一致（${mv.video.shadow}）`);
+    eq(mv.video.errHidden, true, '正常源不显示错误框');
+    ok(mv.video.info.includes('clip.mp4') && mv.video.info.includes('视频') && !mv.video.info.includes('大小') && /\d+(?:\.\d+)? (?:B|KB|MB|GB)/.test(mv.video.info), `信息条显示文件名、类型与体积数值、无「大小」字样（${mv.video.info}）`);
+    ok(mv.video.infoStyle, '信息条拆成文件名与元信息两段');
+    eq(mv.video.infoStyle.nameText, 'clip.mp4', '信息条第一段是文件名');
+    eq(mv.video.infoStyle.nameSize, '15px', '文件名 15px（比类型 / 体积 / 时长 13px 大 2px）');
+    eq(mv.video.infoStyle.metaSize, '13px', '类型 / 体积 / 时长保持 13px');
+    ok(mv.video.infoStyle.metaText.includes('视频') && !mv.video.infoStyle.metaText.includes('大小') && /\d+(?:\.\d+)? (?:B|KB|MB|GB)/.test(mv.video.infoStyle.metaText), `元信息段含类型与体积数值、无「大小」字样（${mv.video.infoStyle.metaText}）`);
+    ok(mv.video.infoStyle.nameColor !== mv.video.infoStyle.metaColor, `文件名颜色比元信息深一档（${mv.video.infoStyle.nameColor} vs ${mv.video.infoStyle.metaColor}）`);
+
+    // 时长格式：中文单位，按数值分段 + 单位表拼接（多语言只补表）
+    const durFmt = await evaluate(`(async () => {
+      const M = await import('./js/mediaview.js');
+      return {
+        s5: M.fmtDuration(5),
+        s60: M.fmtDuration(60),
+        s65: M.fmtDuration(65),
+        s3600: M.fmtDuration(3600),
+        s3605: M.fmtDuration(3605),
+        s3725: M.fmtDuration(3725),
+        bad: M.fmtDuration(NaN),
+        zero: M.fmtDuration(0),
+      };
+    })()`);
+    eq(durFmt.s5, '5 秒', '时长 < 1 分显示「N 秒」');
+    eq(durFmt.s60, '1 分', '整分省略零秒显示「N 分」');
+    eq(durFmt.s65, '1 分 5 秒', '分秒显示「N 分 M 秒」');
+    eq(durFmt.s3600, '1 小时', '整小时显示「N 小时」');
+    eq(durFmt.s3605, '1 小时 5 秒', '整小时无分时省略「分」');
+    eq(durFmt.s3725, '1 小时 2 分 5 秒', '时分秒完整显示中文单位');
+    eq(durFmt.bad, '', '无效时长返回空串');
+    eq(durFmt.zero, '', '0 秒视为无效返回空串');
+    eq(mv.video.tabTitle, 'clip.mp4', '标签标题为文件名');
+    eq(mv.video.winTitle, 'clip.mp4 — 轻瞄', '媒体标签窗口标题用文件名（不固定「媒体预览」）');
+    eq(mv.video.searchDisabled, true, '媒体标签下搜索按钮置灰');
+    eq(mv.video.searchTitle, '音视频没有可查找的文字', '搜索按钮提示音视频无文字');
+    eq(mv.video.outlineHidden, true, '媒体标签下大纲隐藏');
+    eq(mv.video.outlineBtnDisabled, true, '大纲按钮置灰');
+    eq(mv.video.outlineBtnTitle, '音视频没有大纲', '大纲按钮提示');
+    eq(mv.video.netbarHidden, true, '网络提示条清零');
+    eq(mv.video.openable, [true, true, true, false, true], 'mp4 / ogg 纳入可打开类型；isTextTab 排除媒体而保留 md');
+    eq(mv.sameDir.tabsBefore, mv.sameDir.tabsAfterSameDir, '同目录换开音频不新增标签（复用媒体标签）');
+    eq(mv.sameDir.clipGone, true, '同目录复用后旧媒体路径不再占标签');
+    eq(mv.sameDir.tag, 'AUDIO', 'mp3 挂 <audio> 元素');
+    ok(mv.sameDir.active.endsWith('voice.mp3'), '同目录复用后激活的是新文件');
+    eq(mv.sameDir.tabTitle, 'voice.mp3', '复用后标签标题跟随');
+    eq(mv.otherDirTabs.sort(), ['shot.mp4', 'voice.mp3'].sort(), '另一目录的媒体新开标签（多目录可并存）');
+    eq(mv.back.boxHidden, true, '切回文档标签后媒体查看器收起');
+    eq(mv.back.mediaEls, 0, '切走后媒体元素被摘除（不会在后台继续出声）');
+    eq(mv.back.scrollerHidden, false, '切回文档后 #scroller 恢复显示');
+    eq(mv.back.docHidden, false, '切回文档后 #doc 恢复显示');
+    eq(mv.settings.offCount, 4, '媒体标签下设置面板 4 行置灰');
+    eq(mv.settings.allMediaWhy, true, '置灰提示统一为「音视频播放不受此项影响」文案');
+    eq(mv.ctrlF.hidden, true, '媒体标签下 Ctrl+F 不开搜索栏');
+
+    // 媒体查看器底色：四主题各自比页面背景深一档（--media-bg，不读 --bg）
+    const mvColors = await evaluate(`(() => {
+      const root = document.documentElement;
+      const prev = root.dataset.theme || '';
+      const box = document.querySelector('#mediaview');
+      const out = {};
+      for (const th of ['light', 'dark', 'green', 'paper']) {
+        root.dataset.theme = th;
+        out[th] = getComputedStyle(box).backgroundColor;
+      }
+      if (prev) root.dataset.theme = prev; else root.removeAttribute('data-theme');
+      return out;
+    })()`);
+    eq(mvColors.light, 'rgb(230, 232, 235)', '浅色主题媒体区底色 #E6E8EB（中性低饱和，与标签栏拉开层次）');
+    eq(mvColors.dark, 'rgb(19, 21, 25)', '深色主题媒体区底色 #131519（比 --bg #1B1E23 深一档）');
+    eq(mvColors.green, 'rgb(205, 217, 204)', '护眼绿主题媒体区底色 #CDD9CC（压暗同时降饱和）');
+    eq(mvColors.paper, 'rgb(224, 215, 198)', '纸质主题媒体区底色 #E0D7C6（压暗同时降饱和）');
+    // 浅色三主题只留 1px 内描边定边界，不加 30px 柔化内阴影
+    const mvShadow = await evaluate(`(() => {
+      const cs = getComputedStyle(document.querySelector('#mediaview'));
+      return cs.boxShadow || '';
+    })()`);
+    ok(mvShadow.includes('inset'), `媒体查看器有内描边（${mvShadow}）`);
+    ok(mvShadow.includes('1px') && mvShadow.includes('rgba(0, 0, 0, 0.08)') && mvShadow.includes('0px 0px 0px 1px'), `浅色主题媒体区为 1px 轻暗线（${mvShadow}）`);
+    ok(!mvShadow.includes('30px'), `浅色主题媒体区无 30px 内阴影（${mvShadow}）`);
+    // 深色主题不加内描边与内阴影（只有三个浅色主题用）
+    const mvDarkShadow = await evaluate(`(() => {
+      const root = document.documentElement;
+      const prev = root.dataset.theme || '';
+      root.dataset.theme = 'dark';
+      const cs = getComputedStyle(document.querySelector('#mediaview')).boxShadow;
+      if (prev) root.dataset.theme = prev; else root.removeAttribute('data-theme');
+      return cs || '';
+    })()`);
+    eq(mvDarkShadow, 'none', '深色主题媒体区不加内描边与内阴影');
+
+
+    // 媒体标签上限：5 个（跨目录、音视频合计）；同目录复用不占新名额
+    const mvCap = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const I = await import('./js/filetypes.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const open = async (p) => { const ok = await T.openTab(p); await wait(180); return ok; };
+      const five = [
+        ${JSON.stringify(E2E_ROOT + '/assets/shot.mp4')},
+        ${JSON.stringify(E2E_ROOT + '/sub/s1.mp3')},
+        ${JSON.stringify(E2E_ROOT + '/d1/v1.mp4')},
+        ${JSON.stringify(E2E_ROOT + '/d2/a2.flac')},
+        ${JSON.stringify(E2E_ROOT + '/d3/v3.webm')},
+      ];
+      const results = [];
+      for (const f of five) results.push(await open(f));
+      const count5 = S.state.session.tabs.filter((t) => I.isMedia(t.path)).length;
+      document.querySelector('#toast').textContent = '';
+      const sixOk = await open(${JSON.stringify(E2E_ROOT + '/d4/x.m4a')});
+      const count6 = S.state.session.tabs.filter((t) => I.isMedia(t.path)).length;
+      const toastText = document.querySelector('#toast').textContent;
+      // 同目录复用已满上限时仍可换文件：不新增标签
+      const reuseOk = await open(${JSON.stringify(E2E_ROOT + '/d1/v1b.mp4')});
+      const countAfterReuse = S.state.session.tabs.filter((t) => I.isMedia(t.path)).length;
+      const activeAfterReuse = String(S.state.session.active || '');
+      // 清理：关掉本段开出的全部媒体标签
+      for (const t of [...S.state.session.tabs].filter((x) => I.isMedia(x.path))) {
+        await T.closeTab(t.path);
+        await wait(60);
+      }
+      return {
+        results, count5, sixOk, count6, toastText, reuseOk, countAfterReuse, activeAfterReuse,
+        leftMedia: S.state.session.tabs.filter((t) => I.isMedia(t.path)).length,
+      };
+    })()`);
+    eq(mvCap.results, [true, true, true, true, true], '跨 5 个目录的媒体各开一个标签都成功');
+    eq(mvCap.count5, 5, '当前媒体标签数为 5');
+    eq(mvCap.sixOk, false, '第 6 个目录的媒体被拒绝（上限 5）');
+    eq(mvCap.count6, 5, '被拒绝后媒体标签数仍为 5');
+    ok(mvCap.toastText.includes('最多同时打开 5 个音视频文件'), `超上限提示写明 5 个（${mvCap.toastText}）`);
+    eq(mvCap.reuseOk, true, '满上限时同目录换文件仍可复用（不占新名额）');
+    eq(mvCap.countAfterReuse, 5, '同目录复用后媒体标签数不变');
+    ok(mvCap.activeAfterReuse.endsWith('v1b.mp4'), '复用后激活到新的同目录文件');
+    eq(mvCap.leftMedia, 0, '清理后无残留媒体标签');
+
+    // >200MB：弹窗拒绝，不建标签、不登记协议、不读文本
+    const mvOver = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const before = { tabs: S.state.session.tabs.length, media: cnt('media_src'), reads: cnt('read_text') };
+      const p = T.openTab(${JSON.stringify(E2E_ROOT + '/big/over.mp4')});
+      await wait(220);
+      const m = document.querySelector('#modal');
+      const text = m && !m.hidden ? m.textContent : '';
+      const shown = !!(m && !m.hidden);
+      if (shown) m.querySelector('[data-act="ok"]').click();
+      const ok = await p;
+      await wait(120);
+      const after = { tabs: S.state.session.tabs.length, media: cnt('media_src'), reads: cnt('read_text') };
+      return { ok, shown, text, before, after };
+    })()`);
+    eq(mvOver.shown, true, '超过 200MB 的媒体弹出提示框');
+    eq(mvOver.ok, false, '超过 200MB 的媒体被拒绝打开');
+    ok(mvOver.text.includes('超出轻瞄的处理范围（200 MB）'), '超限弹窗写明 200 MB 上限');
+    eq(mvOver.after.tabs, mvOver.before.tabs, '超限媒体不建标签');
+    eq(mvOver.after.media, mvOver.before.media, '超限媒体不登记协议 URL');
+    eq(mvOver.after.reads, mvOver.before.reads, '超限媒体不读文本');
+
+    // 回归：同目录已有媒体标签时再开超限视频（走同目录复用分支）。
+    // 曾经复用分支弹一次超限提示后 return false，调用方又退回新建流程再弹一次——
+    // 同一份提示叠了两次，用户点一次 X 只关掉第一层，必须再点一次才彻底关闭。
+    const mvOverReuse = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const I = await import('./js/filetypes.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const open = async (p) => { const ok = await T.openTab(p); await wait(200); return ok; };
+      // 同目录 big/ 先开一份正常大小的媒体，让 over.mp4 走「同目录复用」分支
+      const smallOk = await open(${JSON.stringify(E2E_ROOT + '/big/huge.mp4')});
+      const p = T.openTab(${JSON.stringify(E2E_ROOT + '/big/over.mp4')});
+      await wait(250);
+      const m = document.querySelector('#modal');
+      const firstShown = !!(m && !m.hidden);
+      let reopened = false;
+      let text = '';
+      if (firstShown) {
+        text = m.textContent;
+        // 模拟用户点右上角 X：点一次后弹层应当彻底消失，不能隔一瞬又冒出来
+        m.querySelector('.modal-close').click();
+        await wait(200);
+        reopened = !!(m && !m.hidden);
+        if (reopened) m.querySelector('[data-act="ok"]').click();
+      }
+      const ok = await p;
+      await wait(120);
+      // 清理打开过的媒体标签，后续断言仍从未开媒体标签的状态开始
+      for (const t of [...S.state.session.tabs].filter((x) => I.isMedia(x.path))) {
+        await T.closeTab(t.path);
+        await wait(60);
+      }
+      return { smallOk, firstShown, reopened, ok, text };
+    })()`);
+    eq(mvOverReuse.smallOk, true, '同目录正常大小的媒体可打开（为复用分支做准备）');
+    eq(mvOverReuse.firstShown, true, '复用分支下超限视频弹出提示框');
+    eq(mvOverReuse.reopened, false, '点一次 X 后提示框不再重弹（不存在第二层）');
+    eq(mvOverReuse.ok, false, '复用分支下超限视频同样被拒绝打开');
+    ok(mvOverReuse.text.includes('超出轻瞄的处理范围（200 MB）'), '复用分支弹窗同样写明 200 MB 上限');
+
+    // 回落与错误态：协议失败 → 小文件走 read_media；>20MB 不回落；两次失败进错误态
+    const mvErr = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const fcnt = () => window.__E2E_MEDIA_FALLBACK_CALLS__ || 0;
+      const scnt = () => window.__E2E_MEDIA_SRC_CALLS__ || 0;
+      const VOICE = ${JSON.stringify(E2E_ROOT + '/voice.mp3')};
+      const HUGE = ${JSON.stringify(E2E_ROOT + '/big/huge.mp4')};
+      const snap = () => {
+        const box = document.querySelector('#mediaview');
+        const el = box ? box.querySelector('.mv-player') : null;
+        const err = box ? box.querySelector('.mv-err') : null;
+        const stage = box ? box.querySelector('.mv-stage') : null;
+        return {
+          boxHidden: box ? box.hidden : null,
+          src: el ? (el.getAttribute('src') || '').slice(0, 18) : '',
+          errHidden: err ? err.hidden : null,
+          errText: err ? err.textContent : '',
+          stageHidden: stage ? stage.hidden : null,
+        };
+      };
+
+      // (a) 小文件：协议失败 → read_media 回落成功
+      window.__E2E_MEDIA_FAIL_PROTOCOL__ = true;
+      window.__E2E_MEDIA_FAIL_ALL__ = false;
+      const f0 = fcnt();
+      await T.openTab(VOICE);
+      await wait(250);
+      const small = { ...snap(), fellBack: fcnt() - f0 };
+      await T.closeTab(VOICE);
+      await wait(80);
+
+      // (b) 协议失败 + 文件 25MB（>20MB）：不回落，直接提示
+      const f1 = fcnt();
+      await T.openTab(HUGE);
+      await wait(250);
+      const big = { ...snap(), fellBack: fcnt() - f1 };
+      await T.closeTab(HUGE);
+      await wait(80);
+
+      // (c) 协议成功但解码失败（坏源）+ 25MB：错误事件触发时同样不回落
+      window.__E2E_MEDIA_FAIL_PROTOCOL__ = false;
+      window.__E2E_MEDIA_BAD_SRC__ = true;
+      const f2 = fcnt();
+      await T.openTab(HUGE);
+      await wait(300);
+      const badBig = { ...snap(), fellBack: fcnt() - f2 };
+      await T.closeTab(HUGE);
+      await wait(80);
+      window.__E2E_MEDIA_BAD_SRC__ = false;
+
+      // (d) 两次都失败：进错误态
+      window.__E2E_MEDIA_FAIL_PROTOCOL__ = true;
+      window.__E2E_MEDIA_FAIL_ALL__ = true;
+      const sBefore = scnt();
+      await T.openTab(VOICE);
+      await wait(250);
+      const bothFail = { ...snap(), srcCalls: scnt() - sBefore };
+      await T.closeTab(VOICE);
+      await wait(80);
+      window.__E2E_MEDIA_FAIL_PROTOCOL__ = false;
+      window.__E2E_MEDIA_FAIL_ALL__ = false;
+      return { small, big, badBig, bothFail };
+    })()`);
+    eq(mvErr.small.fellBack, 1, '协议失败时小文件回落 read_media 一次');
+    ok(mvErr.small.src.startsWith('data:audio/wav'), '回落后的 src 是 data URL');
+    eq(mvErr.small.errHidden, true, '回落成功不显示错误框（stage 正常）');
+    eq(mvErr.small.boxHidden, false, '回落成功媒体查看器仍显示');
+    eq(mvErr.big.fellBack, 0, '>20MB 文件协议失败不回落 data URL（防内存暴涨）');
+    eq(mvErr.big.errHidden, false, '>20MB 协议失败显示错误提示');
+    ok(mvErr.big.errText.includes('20 MB'), `错误提示写明 20 MB 上限（${mvErr.big.errText.slice(0, 30)}…）`);
+    eq(mvErr.big.stageHidden, true, '错误态隐藏播放器舞台');
+    eq(mvErr.badBig.fellBack, 0, '坏源 + 25MB 的解码失败同样不回落');
+    eq(mvErr.badBig.errHidden, false, '坏源错误态可见');
+    eq(mvErr.bothFail.srcCalls, 1, '两次失败时 media_src 只调一次（不重试）');
+    eq(mvErr.bothFail.errHidden, false, '协议与回落都失败时进错误态');
+    ok(mvErr.bothFail.errText.includes('无法播放该文件'), `错误态文案以「无法播放该文件」开头（${mvErr.bothFail.errText.slice(0, 24)}…）`);
+
+    // 手动 F5 重挂 / 播放中自动刷新跳过
+    const mvRefresh = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const R = await import('./js/refresh.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const CLIP = ${JSON.stringify(E2E_ROOT + '/clip.mp4')};
+      const scnt = () => window.__E2E_MEDIA_SRC_CALLS__ || 0;
+      await T.openTab(CLIP);
+      await wait(260);
+      const el = document.querySelector('#mediaview .mv-player');
+      const f = window.__E2E_MEDIA_FIXTURES__.find((e) => e.path.replaceAll('\\\\', '/').toLowerCase().endsWith('/clip.mp4'));
+      const size0 = f.size;
+      // 模拟「正在播放」：把实例的 paused 固定为 false（绕开无头环境无法真正播放）
+      Object.defineProperty(el, 'paused', { get: () => false, configurable: true });
+      Object.defineProperty(el, 'ended', { get: () => false, configurable: true });
+      f.size = size0 + 10;                       // 模拟文件被外部修改（stat 变化才会触发自动刷新）
+      const s0 = scnt();
+      const autoRes = await R.refreshActive();
+      await wait(120);
+      const auto = { res: autoRes, calls: scnt() - s0, sameEl: document.querySelector('#mediaview .mv-player') === el };
+      f.size = size0;
+      const s1 = scnt();
+      const manRes = await R.refreshActive(true, true);
+      await wait(220);
+      const manual = {
+        res: manRes,
+        calls: scnt() - s1,
+        replaced: document.querySelector('#mediaview .mv-player') !== el,
+        boxHidden: document.querySelector('#mediaview').hidden,
+        tabStat: (S.state.session.tabs.find((t) => t.path.endsWith('clip.mp4')) || {}).stat?.size || 0,
+        toast: document.querySelector('#toast').textContent,
+      };
+      await T.closeTab(CLIP);
+      await wait(80);
+      return { auto, manual, size0 };
+    })()`);
+    eq(mvRefresh.auto.res, false, '播放中的自动刷新被跳过');
+    eq(mvRefresh.auto.calls, 0, '播放中自动刷新不重新调 media_src');
+    eq(mvRefresh.auto.sameEl, true, '播放中自动刷新不重挂（元素未替换）');
+    eq(mvRefresh.manual.res, true, 'F5 手动刷新执行重挂');
+    eq(mvRefresh.manual.calls, 1, '手动刷新重新登记一次 media_src');
+    eq(mvRefresh.manual.replaced, true, '手动刷新替换了播放器元素');
+    eq(mvRefresh.manual.boxHidden, false, '手动刷新后媒体查看器仍显示');
+    eq(mvRefresh.manual.toast, '已刷新', '手动刷新弹「已刷新」');
+
+    // 正文里的本地音视频链接 → 点在媒体标签里打开（此前被「已拦截链接」拦掉）
+    const mvLink = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/linked.md')});
+      await wait(260);
+      const a = document.querySelector('#doc a');
+      document.querySelector('#toast').textContent = '';
+      const hasLink = !!a;
+      if (a) a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      await wait(350);
+      const out = {
+        hasLink,
+        active: String(S.state.session.active || ''),
+        boxHidden: document.querySelector('#mediaview').hidden,
+        tag: (document.querySelector('#mediaview .mv-player') || {}).tagName || '',
+        toast: document.querySelector('#toast').textContent,
+      };
+      await T.closeTab(${JSON.stringify(E2E_ROOT + '/clip.mp4')});
+      await wait(80);
+      await T.closeTab(${JSON.stringify(E2E_ROOT + '/linked.md')});
+      await wait(80);
+      return out;
+    })()`);
+    eq(mvLink.hasLink, true, '正文本地视频链接正常渲染为 <a>');
+    ok(mvLink.active.endsWith('clip.mp4'), '点击正文视频链接打开媒体标签');
+    eq(mvLink.boxHidden, false, '链接打开的媒体查看器可见');
+    eq(mvLink.tag, 'VIDEO', '链接打开的是 <video> 标签');
+    ok(!mvLink.toast.includes('已拦截链接'), `不再弹「已拦截链接」（${mvLink.toast}）`);
+
+    // 正文内嵌媒体：回落同样设 20MB 上限（与媒体标签同口径）
+    const mvInline = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const fcnt = () => window.__E2E_MEDIA_FALLBACK_CALLS__ || 0;
+      window.__E2E_MEDIA_FAIL_PROTOCOL__ = true;
+      window.__E2E_MEDIA_FAIL_ALL__ = false;
+      const f0 = fcnt();
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/inline-media.md')});
+      await wait(500);
+      const doc = document.querySelector('#doc');
+      const phs = [...doc.querySelectorAll('.ph.is-err')].map((x) => x.textContent);
+      const videos = [...doc.querySelectorAll('video')].map((v) => ({ src: (v.getAttribute('src') || '').slice(0, 18), ds: v.dataset.mediaFallback || '', volume: v.volume }));
+      const fellBack = fcnt() - f0;
+      window.__E2E_MEDIA_FAIL_PROTOCOL__ = false;
+      await T.closeTab(${JSON.stringify(E2E_ROOT + '/inline-media.md')});
+      await wait(100);
+      return { phs, videos, fellBack };
+    })()`);
+    eq(mvInline.phs.length, 1, '>20MB 内嵌媒体不回落，替换为错误占位块');
+    ok(mvInline.phs[0].includes('不走降级读取'), `占位块提示 20MB 上限（${mvInline.phs[0].slice(0, 80)}）`);
+    ok(mvInline.phs[0].includes('huge.mp4'), '占位块指向超限的那份文件');
+    eq(mvInline.videos.length, 1, '≤20MB 内嵌媒体仍正常回落为播放器');
+    ok(mvInline.videos[0].src.startsWith('data:audio/wav'), '小文件回落为 data URL');
+    eq(mvInline.videos[0].volume, 0.3, '内嵌媒体默认音量 30%');
+    eq(mvInline.fellBack, 1, '只有 ≤20MB 的文件调 read_media（大文件不回落）');
+
+    console.log('\n[目录树筛选：300 项名额分配]');
+    // 回归场景：entries 是后端扫描原顺序（read_dir 不排序 + 深度优先），lib/ 排在 notes/ 前，
+    // 泛词命中破 300 → 修复前 300 个名额全被代码占满，40 份 md 一份都显示不出来。
+    const treeQuota = await evaluate(`(async () => {
+      const T = await import('./js/tree.js');
+      const S = await import('./js/state.js');
+      const keepEntries = S.state.entries;
+      const keepFilter = S.state.filter;
+      const entries = [];
+      for (let i = 0; i < 500; i++) {
+        const rel = 'lib/m' + String(i).padStart(3, '0') + '.py';
+        entries.push({ path: 'C:/e2e/' + rel, rel, size: 20, mtime: 1765000000000 });
+      }
+      for (let i = 0; i < 30; i++) {
+        const rel = 'node_modules/pkg' + String(i).padStart(3, '0') + '.zip';
+        entries.push({ path: 'C:/e2e/' + rel, rel, size: 20, mtime: 1765000000000 });
+      }
+      for (let i = 0; i < 40; i++) {
+        const rel = 'notes/n' + String(i).padStart(3, '0') + '.md';
+        entries.push({ path: 'C:/e2e/' + rel, rel, size: 20, mtime: 1765000000000 });
+      }
+      S.state.entries = entries;
+      S.state.filter = '.';
+      T.renderTree();
+      const rows = [...document.querySelectorAll('#tree .tnode.is-file')];
+      const paths = rows.map((r) => String(r.dataset.file || ''));
+      const note = [...document.querySelectorAll('#tree .tree-empty')].map((n) => n.textContent).join(' | ');
+      // 对照组：按扫描原顺序取前 300（修复前的口径），证明这个场景确实会把 md 全部挤掉
+      const oldMd = entries.slice(0, 300).filter((e) => e.rel.endsWith('.md')).length;
+      const out = {
+        shown: rows.length,
+        mdShown: paths.filter((p) => p.endsWith('.md')).length,
+        zipShown: paths.filter((p) => p.endsWith('.zip')).length,
+        firstIsMd: paths.length ? paths[0].endsWith('.md') : false,
+        oldMd,
+        note,
+      };
+      S.state.entries = keepEntries;
+      S.state.filter = keepFilter;
+      T.renderTree();
+      return out;
+    })()`);
+    eq(treeQuota.oldMd, 0, '按扫描原顺序取前 300 时 md 一份都轮不到（回归场景成立）');
+    eq(treeQuota.shown, 300, '筛选结果仍封顶 300 项');
+    eq(treeQuota.mdShown, 40, 'md 优先后 40 份 md 全部显示');
+    eq(treeQuota.firstIsMd, true, 'md 排在筛选结果最前面');
+    eq(treeQuota.zipShown, 0, '打不开的文件排到最后，不占前 300 名额');
+    ok(treeQuota.note.includes('Markdown 优先'), `截断提示说明名额口径（${treeQuota.note}）`);
+
+    console.log('\n[大目录加载态]');
+    // 扫描超过 150ms 才换成加载态；小目录不该闪一下。断言三件事：
+    // 慢扫描中途确实挂着圈、完成后必须收掉、失败时也要收掉（否则是永远转不完的圈）。
+    const ld = await evaluate(`(async () => {
+      const T = await import('./js/tree.js');
+      const box = document.querySelector('#tree');
+      const stat = document.querySelector('#tree-stat');
+      const snap = () => ({
+        loading: !!box.querySelector('.tree-loading'),
+        spinner: !!box.querySelector('.tree-spinner'),
+        text: (box.querySelector('.tree-loading') || {}).textContent || '',
+        stat: stat.textContent,
+        files: box.querySelectorAll('[data-file]').length,
+      });
+
+      // ① 慢扫描：中途必须挂着加载态
+      window.__E2E_SCAN_DELAY_MS__ = 700;
+      const p = T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      await new Promise((r) => setTimeout(r, 350));
+      const during = snap();
+      const ok1 = await p;
+      const after = snap();
+
+      // ② 快扫描：从头到尾都不该出现加载态（小目录不闪）
+      window.__E2E_SCAN_DELAY_MS__ = 0;
+      const ok2 = await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      const fast = snap();
+
+      // ③ 失败：加载态必须还原，不能留着圈
+      // 失败表按 KEY() 归一（反斜杠→正斜杠 + 小写）后比较，这里要自己写成归一后的写法：
+      // E2E_ROOT 是 'C:\e2e'，tree.js 交给后端时已转成 'C:/e2e'，KEY 再转成 'c:/e2e'。
+      window.__E2E_SCAN_DELAY_MS__ = 400;
+      window.__E2E_SCAN_FAIL_PATHS__ = [${JSON.stringify(E2E_ROOT.toLowerCase().replace(/\\/g, '/'))}];
+      const p3 = T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      await new Promise((r) => setTimeout(r, 300));
+      const duringFail = snap();
+      const ok3 = await p3;
+      const afterFail = snap();
+
+      window.__E2E_SCAN_DELAY_MS__ = undefined;
+      window.__E2E_SCAN_FAIL_PATHS__ = undefined;
+      await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      return { during, after, fast, duringFail, afterFail, ok1, ok2, ok3 };
+    })()`);
+    eq(ld.during.loading, true, '慢扫描中途左树换成加载态');
+    eq(ld.during.spinner, true, '加载态带转圈');
+    ok(ld.during.text.includes('正在加载'), `加载文案是「正在加载」（${ld.during.text}）`);
+    eq(ld.during.text.includes('扫描'), false, '加载文案不提「扫描」（不暗示在翻用户磁盘）');
+    eq(ld.during.stat.trim(), '', '加载期间底部统计行清空（不重复播报，也不留旧目录的数字）');
+    eq(ld.during.files, 0, '加载态期间不显示旧目录的文件');
+    eq(ld.ok1, true, '慢扫描正常返回');
+    eq(ld.after.loading, false, '扫描完成后加载态收掉');
+    ok(ld.after.stat.includes('份文件'), `完成后统计行重算（${ld.after.stat.split('\n')[0]}）`);
+    ok(ld.after.files > 0, `完成后左树恢复出文件（${ld.after.files} 个）`);
+    eq(ld.fast.loading, false, '快扫描全程不出现加载态（小目录不闪）');
+    eq(ld.ok2, true, '快扫描正常返回');
+    eq(ld.duringFail.loading, true, '扫描失败前同样先出加载态');
+    eq(ld.ok3, false, '失败的扫描返回 false');
+    eq(ld.afterFail.loading, false, '扫描失败后加载态必须收掉（不能永远转圈）');
+    ok(ld.afterFail.stat.includes('份文件'), '失败后统计行也还原（不留空行）');
+    ok(ld.afterFail.files > 0, `失败后左树还原成原目录（${ld.afterFail.files} 个）`);
+
+    console.log('\n[展开态：换根清空 + 只展开 md 所在链]');
+    // 展开态此前是三条规则叠加（手动展开跨根保留 / 当前文档链 / 文件名最小的那份），
+    // 从收藏夹切目录时看起来像随机展开。现在：换根清空，且无文档时只展开 md 所在的链。
+    const ex = await evaluate(`(async () => {
+      const T = await import('./js/tree.js');
+      const box = document.querySelector('#tree');
+      const names = () => [...box.querySelectorAll('[data-file]')].map((n) => n.dataset.file.split('/').pop());
+      const clickDir = (name) => {
+        const d = [...box.querySelectorAll('.tnode.is-dir')].find((x) => x.querySelector('.tname').textContent === name);
+        if (d) d.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      };
+      const R2 = 'C:/e2e-two';
+      const R2_ENTRIES = [
+        { path: R2 + '/aaa/aaa.txt', rel: 'aaa/aaa.txt', size: 1, mtime: 1 },
+        { path: R2 + '/docs/note.md', rel: 'docs/note.md', size: 1, mtime: 1 },
+      ];
+
+      // ① 只展开 md 所在的链：aaa.txt 的文件名排序比 note.md 靠前，
+      //    旧实现会展开 aaa（与「让左树看见文档」无关），新实现必须展开 docs。
+      window.__E2E_SCAN_OVERRIDE__ = { 'c:/e2e-two': { truncated: false, skipped_dirs: 0, entries: R2_ENTRIES } };
+      await T.loadFolder(R2);
+      const beforeReveal = names();
+      const revealed = T.revealFirstEntry();
+      const afterReveal = names();
+      // 对照组：旧口径（不筛 md、全量按文件名排序）会挑中谁——证明这个样本真的能区分新旧
+      const oldPick = [...R2_ENTRIES].sort((a, b) =>
+        a.rel.split('/').pop().localeCompare(b.rel.split('/').pop(), 'zh-CN'))[0].rel;
+
+      // ② 换根清空：在主根里手动展开 sub，切到 R2 再切回来，必须回到全折叠
+      window.__E2E_SCAN_OVERRIDE__ = undefined;
+      await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      clickDir('sub');
+      const manualOpen = names().includes('笔记.md');
+      await T.loadFolder(R2);
+      await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      const afterRoundTrip = names().includes('笔记.md');
+
+      // ③ 刷新同一目录必须保留展开态（回归：别被「换根清空」误伤）
+      clickDir('sub');
+      const reopened = names().includes('笔记.md');
+      await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      const afterRefresh = names().includes('笔记.md');
+
+      // 收尾：恢复成默认的全折叠，后面的用例自己会再 loadFolder
+      clickDir('sub');
+      await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+      return { beforeReveal, revealed, afterReveal, oldPick, manualOpen, afterRoundTrip, reopened, afterRefresh };
+    })()`);
+    eq(ex.beforeReveal.includes('note.md'), false, '加载后默认全折叠（md 所在目录没展开）');
+    eq(ex.beforeReveal.includes('aaa.txt'), false, '加载后默认全折叠（非 md 所在目录也没展开）');
+    eq(ex.revealed, true, 'revealFirstEntry 找到了 md');
+    eq(ex.oldPick, 'aaa/aaa.txt', '对照组：旧口径会挑中非 md 的 aaa.txt（回归场景成立）');
+    ok(ex.afterReveal.includes('note.md'), '只展开 md 所在的目录（docs）');
+    eq(ex.afterReveal.includes('aaa.txt'), false, '不展开「文件名排序更靠前」的非 md 目录（aaa）');
+    eq(ex.manualOpen, true, '手动点开 sub 后能看到其中的文件');
+    eq(ex.afterRoundTrip, false, '换根再切回来：之前手动展开的目录回到折叠');
+    eq(ex.reopened, true, '重新点开 sub');
+    eq(ex.afterRefresh, true, '刷新同一目录保留展开态（不被换根清空误伤）');
+
+    console.log('\n[文件对话框：过滤器与类型闸门]');
+    // Windows 文件对话框默认选中 filters[0]（rfd 从不调 SetFileTypeIndex），
+    // 所以第一组必须是「全部可打开类型」的合并组，否则用户只看得见 md。
+    const dlg = await evaluate(`(async () => {
+      const I = await import('./js/ipc.js');
+      const F = await import('./js/filetypes.js');
+      window.__E2E_DIALOG_ARGS__ = [];
+      await I.pickFile();
+      const call = window.__E2E_DIALOG_ARGS__[0];
+      const o = (call && call.options) || {};
+      return {
+        groups: (o.filters || []).map((f) => ({ name: f.name, exts: f.extensions.slice() })),
+        openable: F.OPENABLE_EXTS.slice(),
+        title: o.title || '',
+        directory: o.directory,
+        multiple: o.multiple,
+      };
+    })()`);
+    eq(dlg.groups.length, 5, '文件对话框带 5 组过滤器（合并组 + 四类细分）');
+    eq(dlg.directory, false, '文件对话框不是目录选择模式');
+    eq(dlg.multiple, false, '文件对话框单选');
+    const first = dlg.groups[0];
+    ok(!!first, '存在第一组过滤器');
+    eq([...first.exts].sort().join(','), [...dlg.openable].sort().join(','),
+      '第一组覆盖全部可打开扩展名（默认选中它 = 一打开就全看得见）');
+    ['md', 'markdown', 'png', 'svg', 'py', 'json', 'txt', 'ps1', 'mp4', 'mp3'].forEach((e) => {
+      ok(first.exts.includes(e), `第一组含 .${e}`);
+    });
+    eq([...dlg.groups[1].exts].sort().join(','), ['markdown', 'md'].sort().join(','), '第二组是 Markdown 文档');
+    ok(dlg.groups[2].exts.includes('py') && dlg.groups[2].exts.includes('json'), '第三组是代码 / 配置 / 纯文本');
+    ok(dlg.groups[3].exts.includes('png') && dlg.groups[3].exts.includes('svg'), '第四组是图片');
+    ok(dlg.groups[4].exts.includes('mp4') && dlg.groups[4].exts.includes('mp3') && dlg.groups[4].exts.includes('flac'), '第五组是音视频');
+
+    // 类型闸门：对话框的过滤器只管「显示」，手打文件名仍能返回任意路径。
+    // openFileWithRoot 是唯一没有 isOpenable 拦截的入口，必须自己拦。
+    const dlgGuard = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const before = window.__E2E_CALLS__.filter((c) => c === 'read_text').length;
+      const scansBefore = window.__E2E_CALLS__.filter((c) => c === 'scan_dir').length;
+      const tabsBefore = S.state.session.tabs.length;
+      window.__E2E_DIALOG_RETURN__ = ${JSON.stringify(E2E_ROOT + '\\pack.zip')};
+      document.querySelector('#btn-file').click();
+      await new Promise((r) => setTimeout(r, 250));
+      const out = {
+        before,
+        reads: window.__E2E_CALLS__.filter((c) => c === 'read_text').length,
+        scansBefore,
+        scans: window.__E2E_CALLS__.filter((c) => c === 'scan_dir').length,
+        tabsBefore,
+        tabs: S.state.session.tabs.length,
+        toast: document.querySelector('#toast').textContent,
+      };
+      window.__E2E_DIALOG_RETURN__ = undefined;
+      return out;
+    })()`);
+    ok(
+      dlgGuard.toast.startsWith('不支持打开该文件类型：') && !dlgGuard.toast.includes('暂不'),
+      `对话框选中不支持的文件时给出提示（${dlgGuard.toast}）`,
+    );
+    eq(dlgGuard.reads, dlgGuard.before, '不支持的文件不触发 read_text（没有去读盘）');
+    eq(dlgGuard.scans, dlgGuard.scansBefore, '不支持的文件不扫描目录（不把左树换掉）');
+    eq(dlgGuard.tabs, dlgGuard.tabsBefore, '不支持的文件不会开出标签');
+
+    // 正向：对话框选中代码文件必须能打开（证明默认过滤器放宽后链路是通的）
+    const dlgCode = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      window.__E2E_DIALOG_RETURN__ = ${JSON.stringify(E2E_ROOT + '\\config.json')};
+      document.querySelector('#btn-file').click();
+      await new Promise((r) => setTimeout(r, 400));
+      const doc = document.querySelector('#doc');
+      const code = doc.querySelector('.code-view pre code');
+      const out = {
+        active: String(S.state.session.active || ''),
+        hasView: !!doc.querySelector('.code-view'),
+        lang: code ? code.className : '',
+      };
+      window.__E2E_DIALOG_RETURN__ = undefined;
+      return out;
+    })()`);
+    ok(dlgCode.active.endsWith('config.json'), '对话框选中的 json 被打开并激活');
+    eq(dlgCode.hasView, true, '对话框打开的 json 走代码视图');
+    ok(dlgCode.lang.includes('language-json'), `代码块带 language-json（${dlgCode.lang}）`);
+
+    console.log('\n[类型闸门：路径框 / 第二实例转发 / 拖入]');
+    // 这三个入口各带一份自己的「不支持」文案（app.js 两处 + dragdrop.js 一处）。
+    // 以前只有对话框与目录树灰显有断言：文案被改坏、或某个入口悄悄不再拦截，都不会变红。
+    const NOT_OPENABLE = '不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频';
+    const ZIP = E2E_ROOT + '\\pack.zip';
+    const CODE_FILE = E2E_ROOT + '\\config.json';
+
+    /** 触发一个入口，收口前后的读盘 / 扫描 / 元数据 / 标签 / root / toast。 */
+    const probe = (trigger) => evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const snap = () => ({
+        reads: cnt('read_text'),
+        scans: cnt('scan_dir'),
+        stats: cnt('file_stat'),
+        tabs: S.state.session.tabs.length,
+        root: String(S.state.session.root || ''),
+      });
+      const before = snap();
+      window.__E2E_TRIGGER_MISSING__ = '';
+      document.querySelector('#toast').textContent = '';
+      ${trigger}
+      await new Promise((r) => setTimeout(r, 400));
+      return {
+        before,
+        after: snap(),
+        active: String(S.state.session.active || ''),
+        toast: document.querySelector('#toast').textContent,
+        missing: window.__E2E_TRIGGER_MISSING__ || '',
+      };
+    })()`);
+
+    const trigPathBox = (p) => `
+      (() => {
+        const inp = document.querySelector('#root-name');
+        inp.focus();
+        inp.value = ${JSON.stringify(p)};
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      })()`;
+    const trigEvent = (name, payload) => `
+      (() => {
+        const fns = (window.__E2E_LISTENERS__ || {})[${JSON.stringify(name)}] || [];
+        if (!fns.length) { window.__E2E_TRIGGER_MISSING__ = ${JSON.stringify(name)}; return; }
+        fns.forEach((f) => f({ payload: ${JSON.stringify(payload)} }));
+      })()`;
+
+    // 反向：三个入口都必须拦下、且给出同一份文案。
+    // 额外断言 file_stat 真的被调过——只验「没读盘 / 没开标签」在触发压根没生效时也会通过（假绿）。
+    const neg = async (label, trigger) => {
+      const r = await probe(trigger);
+      ok(!r.missing, `${label}：入口已就绪（${r.missing || '已注册'}）`);
+      eq(r.toast, NOT_OPENABLE, `${label}：给出统一的「不支持」文案`);
+      ok(r.after.stats > r.before.stats, `${label}：确实走到了类型闸门（file_stat 被调用）`);
+      eq(r.after.reads, r.before.reads, `${label}：不触发 read_text（没有去读盘）`);
+      eq(r.after.scans, r.before.scans, `${label}：不扫描目录（不把左树换掉）`);
+      eq(r.after.tabs, r.before.tabs, `${label}：不会开出标签`);
+      eq(r.after.root, r.before.root, `${label}：root 不变`);
+      return r;
+    };
+
+    await neg('路径框输入 zip', trigPathBox(ZIP));
+    await neg('第二实例转发 zip', trigEvent('open-path', ZIP));
+    await neg('拖入 zip', trigEvent('tauri://drag-drop', { paths: [ZIP] }));
+
+    // 正向对照：同一条链路换成受支持的文件必须真的有动作，证明上面的拦截不是「没触发」。
+    // 不直接断言「开了新标签」：标签已到上限时 openTab 会拒绝，但扫描 / 读盘一定发生。
+    const pos = async (label, trigger, file) => {
+      // 先把上一次打开的同名标签关掉：否则 openTab 命中「已打开」直接激活，
+      // 既不再扫描目录也不读盘，正向对照会因为「真的没事可做」而误判为没触发。
+      await evaluate(`(async () => {
+        const T = await import('./js/tabs.js');
+        const S = await import('./js/state.js');
+        const D = await import('./js/dom.js');
+        const target = D.toFwdPath(${JSON.stringify(file)});
+        if (S.state.session.tabs.some((t) => t.path === target)) {
+          await T.closeTab(target);
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      })()`);
+      const r = await probe(trigger);
+      ok(!r.missing, `${label}：入口已就绪`);
+      ok(
+        r.after.scans > r.before.scans || r.after.reads > r.before.reads || r.after.tabs > r.before.tabs,
+        `${label}：受支持的文件确实被处理（扫描 ${r.before.scans}→${r.after.scans} / 读盘 ${r.before.reads}→${r.after.reads}）`,
+      );
+      return r;
+    };
+
+    await pos('路径框输入 json', trigPathBox(CODE_FILE), CODE_FILE);
+    await pos('第二实例转发 json', trigEvent('open-path', CODE_FILE), CODE_FILE);
+    await pos('拖入 json', trigEvent('tauri://drag-drop', { paths: [CODE_FILE] }), CODE_FILE);
+
+    console.log('\n[办公文档：专用引导提示]');
+    // 纯函数口径：类型分类、大小写、称呼、与可打开列表互斥。
+    const off = await evaluate(`(async () => {
+      const F = await import('./js/filetypes.js');
+      const exts = ['doc', 'docx', 'docm', 'dot', 'dotx', 'wps', 'wpt', 'rtf', 'odt',
+        'xls', 'xlsx', 'xlsm', 'xlsb', 'xlt', 'xltx', 'xltm', 'et', 'ett', 'ods',
+        'ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'pot', 'potx', 'dps', 'dpt', 'odp',
+        'pdf', 'ofd', 'xps'];
+      return {
+        total: F.OFFICE_EXTS.length,
+        groups: F.OFFICE_GROUPS.map((g) => g.name + ':' + g.exts.length).join(','),
+        all: exts.every((e) => F.isOffice('C:/x/a.' + e)),
+        upper: F.isOffice('C:/x/A.DOCX'),
+        labels: ['a.docx', 'b.wps', 'c.et', 'd.xlsx', 'e.pptx', 'f.dps', 'g.pdf', 'h.ofd']
+          .map((p) => F.officeLabel('C:/x/' + p)).join(','),
+        non: ['a.md', 'b.py', 'c.zip', 'noext'].filter((p) => F.isOffice('C:/x/' + p)).join(','),
+        overlap: F.OFFICE_EXTS.filter((e) => F.OPENABLE_EXTS.includes(e)).length,
+      };
+    })()`);
+    eq(off.total, 32, '办公文档扩展名共 32 个');
+    eq(off.groups, 'Word 文档:9,表格文档:10,演示文稿:10,PDF 文档:1,版式文档:2', '按 Word / 表格 / 演示 / PDF / 版式五类划分');
+    eq(off.all, true, '全部办公扩展名均命中 isOffice');
+    eq(off.upper, true, '大写 .DOCX 也识别为办公文档');
+    eq(off.labels, 'Word 文档,Word 文档,表格文档,表格文档,演示文稿,演示文稿,PDF 文档,版式文档', 'officeLabel 返回对应类别称呼');
+    eq(off.non, '', 'Markdown / 代码 / 压缩包 / 无扩展名不误判为办公文档');
+    eq(off.overlap, 0, '办公文档与可打开类型互斥');
+
+    // 目录树：灰显 + 悬停说明按办公文档定制；双击弹专用层而不是吐司。
+    const offRow = await evaluate(`(() => {
+      const n = [...document.querySelectorAll('#tree [data-file]')].find((el) => el.dataset.file.endsWith('report.docx'));
+      return n ? { dim: n.classList.contains('is-dim'), title: n.title } : null;
+    })()`);
+    ok(offRow && offRow.dim, '办公文档在目录树中灰显');
+    ok(
+      offRow && offRow.title.includes('办公文档') && offRow.title.includes('Word 文档')
+        && offRow.title.includes('WPS Office 或 Microsoft Office'),
+      `办公文档悬停说明点名类别并指向办公软件（${offRow && offRow.title}）`,
+    );
+
+    const offTree = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const snap = () => ({
+        reads: cnt('read_text'), scans: cnt('scan_dir'),
+        tabs: S.state.session.tabs.length, root: String(S.state.session.root || ''),
+      });
+      const before = snap();
+      const n = [...document.querySelectorAll('#tree [data-file]')].find((el) => el.dataset.file.endsWith('report.docx'));
+      n.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 200));
+      const m = document.querySelector('#modal');
+      const shown = !!(m && !m.hidden);
+      const out = {
+        before, after: snap(), shown,
+        title: shown ? (m.querySelector('.modal-text') || {}).textContent || '' : '',
+        sub: shown ? (m.querySelector('.modal-sub') || {}).textContent || '' : '',
+        btns: shown ? [...m.querySelectorAll('.modal-actions button')].map((b) => b.textContent.trim()) : [],
+      };
+      if (shown) m.querySelector('[data-act="ok"]').click();
+      await new Promise((r) => setTimeout(r, 120));
+      out.closed = document.querySelector('#modal').hidden;
+      return out;
+    })()`);
+    eq(offTree.shown, true, '双击办公文档弹出专用提示层');
+    eq(offTree.title, '「report.docx」是Word 文档，建议用 WPS Office 或 Microsoft Office 查看。', '提示层标题点名文件名与文档类别并给出办公软件建议');
+    ok(offTree.sub.includes('轻瞄是一个轻量阅读器') && offTree.sub.includes('AI 工作流') && offTree.sub.includes('Word / Excel / PPT / PDF'), '副文案说明轻瞄不解析办公排版');
+    ok(
+      offTree.title.includes('WPS Office 或 Microsoft Office') && !offTree.title.includes('微信 Office')
+        && offTree.title.indexOf('WPS Office') < offTree.title.indexOf('Microsoft Office'),
+      '标题优先推荐 WPS Office，其次 Microsoft Office',
+    );
+    eq(offTree.btns.join(','), '知道了', '提示层只有一个「知道了」按钮');
+    eq(offTree.closed, true, '点「知道了」一次关闭提示层');
+    eq(offTree.after.reads, offTree.before.reads, '双击办公文档不读文本');
+    eq(offTree.after.scans, offTree.before.scans, '双击办公文档不扫描目录');
+    eq(offTree.after.tabs, offTree.before.tabs, '双击办公文档不开标签');
+    eq(offTree.after.root, offTree.before.root, '双击办公文档不切换目录');
+
+    // label 兜底：拿不到类别时标题退回「办公文档」
+    const officeFb = await evaluate(`(async () => {
+      const D = await import('./js/dom.js');
+      D.officeDialog('x.zip');
+      const m = document.querySelector('#modal');
+      const title = m && !m.hidden ? (m.querySelector('.modal-text') || {}).textContent || '' : '';
+      if (m && !m.hidden) m.querySelector('[data-act="ok"]').click();
+      await new Promise((r) => setTimeout(r, 120));
+      return { title, closed: m.hidden };
+    })()`);
+    ok(
+      officeFb.title === '「x.zip」是办公文档，建议用 WPS Office 或 Microsoft Office 查看。' && officeFb.closed,
+      '类别为空时标题退回「办公文档」兜底，点一次关闭',
+    );
+
+    // 其余入口（路径框 / 第二实例转发 / 拖入 / 文件对话框）同一份专用提示。
+    const OFFICE_FILE = E2E_ROOT + '\\report.docx';
+    const offProbe = (trigger) => evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const snap = () => ({
+        reads: cnt('read_text'), scans: cnt('scan_dir'), stats: cnt('file_stat'),
+        tabs: S.state.session.tabs.length, root: String(S.state.session.root || ''),
+      });
+      const before = snap();
+      window.__E2E_TRIGGER_MISSING__ = '';
+      document.querySelector('#toast').textContent = '';
+      ${trigger}
+      await new Promise((r) => setTimeout(r, 450));
+      window.__E2E_DIALOG_RETURN__ = undefined;
+      const m = document.querySelector('#modal');
+      const shown = !!(m && !m.hidden);
+      const text = shown ? m.textContent : '';
+      if (shown) m.querySelector('[data-act="ok"]').click();
+      await new Promise((r) => setTimeout(r, 120));
+      return {
+        before, after: snap(), shown, text,
+        closed: document.querySelector('#modal').hidden, missing: window.__E2E_TRIGGER_MISSING__ || '',
+      };
+    })()`);
+    const checkOff = (label, r, needStat = true) => {
+      ok(!r.missing, `${label}：入口已就绪（${r.missing || '已注册'}）`);
+      eq(r.shown, true, `${label}：弹出办公文档专用提示层`);
+      ok(r.text.includes('「report.docx」是Word 文档，建议用 WPS Office 或 Microsoft Office 查看。'), `${label}：提示层文案指向办公软件`);
+      ok(r.closed, `${label}：点「知道了」后弹层关闭`);
+      if (needStat) ok(r.after.stats > r.before.stats, `${label}：确实走到类型闸门（file_stat 被调用）`);
+      eq(r.after.reads, r.before.reads, `${label}：不触发 read_text`);
+      eq(r.after.scans, r.before.scans, `${label}：不扫描目录`);
+      eq(r.after.tabs, r.before.tabs, `${label}：不会开出标签`);
+      eq(r.after.root, r.before.root, `${label}：root 不变`);
+    };
+    checkOff('路径框输入 docx', await offProbe(trigPathBox(OFFICE_FILE)));
+    checkOff('第二实例转发 docx', await offProbe(trigEvent('open-path', OFFICE_FILE)));
+    checkOff('拖入 docx', await offProbe(trigEvent('tauri://drag-drop', { paths: [OFFICE_FILE] })));
+    checkOff('对话框选中 docx', await offProbe(`
+      (() => {
+        window.__E2E_DIALOG_RETURN__ = ${JSON.stringify(OFFICE_FILE)};
+        document.querySelector('#btn-file').click();
+      })()
+    `), false);
+
+    // 回归：拖入 >200MB 视频被拒时，不能把它所在目录加载进左树。
+    // 曾经 openFileWithRoot 先 loadFolder 再 openTab：文件没打开，目录却切到了 big/。
+    const dropOver = await evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const snap = () => ({
+        root: String(S.state.session.root || ''),
+        scans: cnt('scan_dir'),
+        tabs: S.state.session.tabs.length,
+      });
+      const before = snap();
+      const fns = (window.__E2E_LISTENERS__ || {})['tauri://drag-drop'] || [];
+      fns.forEach((f) => f({ payload: { paths: [${JSON.stringify(E2E_ROOT + '\\big\\over.mp4')}] } }));
+      await new Promise((r) => setTimeout(r, 300));
+      const m = document.querySelector('#modal');
+      const shown = !!(m && !m.hidden);
+      const text = shown ? m.textContent : '';
+      if (shown) m.querySelector('[data-act="ok"]').click();
+      await new Promise((r) => setTimeout(r, 200));
+      return { before, after: snap(), shown, text, listener: fns.length };
+    })()`);
+    ok(dropOver.listener > 0, '拖入监听已就绪');
+    eq(dropOver.shown, true, '拖入超限视频弹出提示框');
+    ok(dropOver.text.includes('超出轻瞄的处理范围（200 MB）'), '拖入超限视频提示写明 200 MB 上限');
+    eq(dropOver.after.tabs, dropOver.before.tabs, '拖入超限视频不建标签');
+    eq(dropOver.after.root, dropOver.before.root, '拖入超限视频不切换目录（root 不变）');
+    eq(dropOver.after.scans, dropOver.before.scans, '拖入超限视频不扫描它所在目录');
 
     console.log(`\n结果：${pass} 通过，${fail} 失败`);
     return fail ? 1 : 0;

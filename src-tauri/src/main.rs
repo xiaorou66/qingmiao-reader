@@ -91,6 +91,21 @@ fn abs_path(input: &str) -> Result<PathBuf, CmdError> {
     std::path::absolute(Path::new(input)).map_err(|e| io_err(e, Path::new(input)))
 }
 
+/// 把可能带 Windows 长路径前缀的路径还原成普通路径，供返回给前端展示 / 拼接。
+/// Tauri 的 resource_dir() 在安装态可能给出带 `\\?\` 前缀的路径；前缀是 IO 方言，
+/// 不是路径身份，更不能与前端拼出的 `/` 混用——verbatim 路径不认正斜杠，
+/// 一旦拼成 `\\?\C:\...\help/about.md`，读盘直接报 os error 123。
+fn plain_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    s.into_owned()
+}
+
 /// 长路径：Windows 的 MAX_PATH 是 260，超了 `fs::read` / `fs::read_dir` 一律
 /// `The filename or extension is too long`（os error 206）。`\\?\` 前缀把它绕开。
 ///
@@ -102,10 +117,16 @@ fn abs_path(input: &str) -> Result<PathBuf, CmdError> {
 fn io_path(p: &Path) -> PathBuf {
     #[cfg(windows)]
     {
-        let s = p.as_os_str().to_string_lossy();
-        if s.starts_with(r"\\?\") || s.chars().count() < 240 {
+        let raw = p.as_os_str().to_string_lossy();
+        // verbatim 路径（`\\?\` 前缀）不接受正斜杠：混进 `/` 会报 os error 123。
+        // 前端从 help_dir 拿到目录后按 `dir/file` 拼过正斜杠，这里统一收回反斜杠。
+        if raw.starts_with(r"\\?\") {
+            return PathBuf::from(raw.replace('/', "\\"));
+        }
+        if raw.chars().count() < 240 {
             return p.to_path_buf();
         }
+        let s = raw.replace('/', "\\");
         // UNC（\\server\share）必须走 \??\UNC\ 形式，否则前缀后仍是错的
         if let Some(rest) = s.strip_prefix(r"\\") {
             return PathBuf::from(format!(r"\\?\UNC\{rest}"));
@@ -153,8 +174,21 @@ struct ScanResp {
     cancelled: bool,
 }
 
+/// 可作为文档打开的扩展名。扫描本身**不再按扩展名过滤**——目录树要看得见整个
+/// 文件夹（含代码、配置、图片），才能判断「这个 skill 里有什么」；能否打开由前端
+/// 按扩展名决定并把不支持的灰显。`pick_open_path` 仍用它过滤启动参数：
+/// 双击一个打不开的文件不该把应用唤起来。
 const MD_EXTS: [&str; 2] = ["md", "markdown"];
-/// 安全上限：一次扫描最多返回 10 万份文档，避免误选磁盘根目录时跑不完
+/// 代码 / 配置 / 纯文本扩展名：与前端 `ui/js/filetypes.js` 的 `CODE_LANG` 键**一一对应**
+/// （顺序也一致，便于逐项核对）。只用于放行启动参数，不登记文件关联。
+/// 用切片而不是定长数组：将来加扩展名时不必同步改长度，写错长度会直接编译失败。
+const CODE_EXTS: &[&str] = &[
+    "py", "js", "mjs", "cjs", "ts", "ps1", "sh", "bash", "zsh", "rs", "go", "java", "c", "h",
+    "cpp", "cc", "hpp", "cs", "rb", "php", "sql", "kt", "swift", "lua", "r", "pl", "diff", "patch",
+    "json", "yaml", "yml", "toml", "ini", "xml", "wxml", "html", "htm", "css", "scss", "less",
+    "wxss", "txt", "rst", "log", "env", "mdx",
+];
+/// 安全上限：一次扫描最多返回 10 万个文件，避免误选磁盘根目录时跑不完
 const SCAN_CAP: usize = 100_000;
 /// 目录递归深度上限：链接去重之外的第二道保险（去重靠 canonical 路径，深度防病态目录树）
 const MAX_SCAN_DEPTH: usize = 64;
@@ -168,6 +202,26 @@ fn is_md(path: &Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| MD_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
         .unwrap_or(false)
+}
+
+fn is_code(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| CODE_EXTS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+        .unwrap_or(false)
+}
+
+/// 启动参数能否直接打开：目录、Markdown 文档、代码 / 配置 / 纯文本、图片、本地音视频。
+///
+/// 图片复用 `mime_of` 判定、音视频复用 `media_mime_of` 判定，而不是另列一张表——
+/// 这两张表分别是图片 / 媒体类型的唯一事实源（`image_src` / `read_image` 与
+/// `media_src` / `read_media` 都按它们准入），另列一份必然与它们分叉，
+/// 分叉的表现是「命令行能打开、点开却报不支持」。
+///
+/// 注意这只影响**命令行 / 第二实例转发**。系统双击图片 / 音视频仍走系统默认程序：
+/// 文件关联（tauri.conf.json）没有登记这些扩展名，它们不该被本应用抢走。
+fn is_openable_arg(path: &Path) -> bool {
+    is_md(path) || is_code(path) || mime_of(path).is_some() || media_mime_of(path).is_some()
 }
 
 /// 递归扫描。返回 true 表示应停止（达到上限，或被新一次扫描取代）。
@@ -239,7 +293,7 @@ fn scan_rec(
             if scan_rec(&path, root, skip, visited, depth + 1, gen, out, skipped_dirs, seen) {
                 return true;
             }
-        } else if (ft.is_file() || is_link) && is_md(&path) {
+        } else if ft.is_file() || is_link {
             // 元数据取不到（超长路径 / 扫描途中被删）也照收：文件在树里看得见、点得开，
             // 比「树里没有、用户以为丢了」好。size=0 只是少显示一个数字。
             let (size, mtime) = match fs::metadata(io_path(&path)) {
@@ -345,17 +399,83 @@ fn strip_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
 }
 
-/// 按 DEV 3.3 解码：UTF-8 优先（剥 BOM）→ GBK 兜底 → 都失败返回 `not_text`。
+/// 按指定字节序解 UTF-16。必须用 `decode_without_bom_handling`：`decode()` 自带
+/// BOM 嗅探，会在已经确定字节序之后再改用别的编码。
+fn decode_utf16(bytes: &[u8], enc: &'static encoding_rs::Encoding) -> Option<String> {
+    let (cow, had_errors) = enc.decode_without_bom_handling(bytes);
+    if had_errors {
+        return None;
+    }
+    Some(cow.into_owned())
+}
+
+/// 无 BOM 的 UTF-16 探测。带 BOM 的能一眼认出，但 Windows 上不带 BOM 的 UTF-16 很常见
+/// （部分工具写文件时不写 BOM），而纯 ASCII 的 UTF-16 **会被 UTF-8「成功」解码**——
+/// 结果是一屏夹着 NUL 的乱码，且没有任何提示。这正是最需要防的一种。
 ///
-/// GBK 是 ASCII 的超集，所以顺序必须是「先 UTF-8 再 GBK」——反过来会把所有
+/// 判据是「高位字节为 0 的占比够高，且另一侧几乎没有 0」。两个条件同时成立才认：
+/// 误判的代价是把正常文件解成乱码，宁可漏判也不能误判。
+/// 只看前 4KB：够判定，也避免为 50MB 的文件多扫一遍。
+fn sniff_utf16(bytes: &[u8]) -> Option<(&'static encoding_rs::Encoding, &'static str)> {
+    let n = bytes.len().min(4096) & !1; // 取偶数长度，按码元对齐
+    if n < 2 {
+        return None;
+    }
+    let pairs = n / 2;
+    let mut even_nul = 0usize;
+    let mut odd_nul = 0usize;
+    for i in 0..pairs {
+        if bytes[i * 2] == 0 {
+            even_nul += 1;
+        }
+        if bytes[i * 2 + 1] == 0 {
+            odd_nul += 1;
+        }
+    }
+    // 小端：高位字节在奇数位；大端：高位字节在偶数位。
+    // 「占比 ≥30%」+「比另一侧多 3 倍以上」——正常文本几乎不含 NUL，不会撞上。
+    if odd_nul * 10 >= pairs * 3 && odd_nul > even_nul * 3 {
+        return Some((encoding_rs::UTF_16LE, "utf-16le"));
+    }
+    if even_nul * 10 >= pairs * 3 && even_nul > odd_nul * 3 {
+        return Some((encoding_rs::UTF_16BE, "utf-16be"));
+    }
+    None
+}
+
+/// 按 DEV 3.3 解码：UTF-16（BOM / 探测）→ UTF-8（剥 BOM）→ GBK 兜底 → 都失败返回 `not_text`。
+///
+/// UTF-16 必须排在 UTF-8 前面：它的 ASCII 内容是合法的 UTF-8 字节序列，
+/// 放到后面就永远轮不到。
+///
+/// GBK 是 ASCII 的超集，所以 UTF-8 与 GBK 之间必须是「先 UTF-8 再 GBK」——反过来会把所有
 /// UTF-8 中文文档当成 GBK 解出乱码。
 fn decode_text(bytes: &[u8]) -> Result<(String, &'static str), CmdError> {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return decode_utf16(rest, encoding_rs::UTF_16LE)
+            .map(|s| (s, "utf-16le"))
+            .ok_or_else(|| err("not_text", "文件是 UTF-16 编码，但内容已损坏"));
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16(rest, encoding_rs::UTF_16BE)
+            .map(|s| (s, "utf-16be"))
+            .ok_or_else(|| err("not_text", "文件是 UTF-16 编码，但内容已损坏"));
+    }
+    if let Some((enc, name)) = sniff_utf16(bytes) {
+        // 再加一道：解出来必须干净且不含 NUL，否则说明猜错了，回到原链路。
+        // 这样任何原本能正常打开的文件，都不会被这道探测改坏。
+        if let Some(s) = decode_utf16(bytes, enc) {
+            if !s.contains('\0') {
+                return Ok((s, name));
+            }
+        }
+    }
     if let Ok(s) = std::str::from_utf8(strip_bom(bytes)) {
         return Ok((s.to_string(), "utf-8"));
     }
     let (cow, _, had_errors) = encoding_rs::GBK.decode(bytes);
     if had_errors {
-        return Err(err("not_text", "既不是 UTF-8 也不是 GBK 编码"));
+        return Err(err("not_text", "既不是 UTF-8、GBK，也不是 UTF-16 编码"));
     }
     Ok((cow.into_owned(), "gbk"))
 }
@@ -1153,10 +1273,58 @@ fn set_webview_memory_level(
     .map_err(|e| e.to_string())
 }
 
-/// 用资源管理器打开日志目录，返回目录路径。
+/// 内置帮助文档目录：关于轻瞄 / 帮助中心 / 更新日志 / 免责声明四份 md 与 img/ 图片。
+/// 打包态在资源目录（bundle.resources 带进来的 resources/help）；开发态优先用源码
+/// `src-tauri/resources/help`，改完 md 切回帮助页就能看到新内容，不必重新编译。
+/// 前端拿到目录后与普通文档一样走 read_text 与相对图片解析（imagesrc 协议）。
 #[tauri::command]
-fn open_log_dir(app: AppHandle) -> Result<String, CmdError> {
-    let dir = log_dir(&app)?;
+fn help_dir(app: AppHandle) -> Result<String, CmdError> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if cfg!(debug_assertions) {
+        candidates.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("resources")
+                .join("help"),
+        );
+    }
+    if let Ok(res) = app.path().resource_dir() {
+        candidates.push(res.join("resources").join("help"));
+        candidates.push(res.join("help"));
+    }
+    for dir in &candidates {
+        if dir.join("about.md").is_file() {
+            // 不把 \\?\ 前缀交给前端（见 plain_path）
+            return Ok(plain_path(dir));
+        }
+    }
+    let tried = candidates
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join("；");
+    Err(err("not_found", format!("找不到内置帮助文档目录，已尝试：{tried}")))
+}
+
+/// 是否开发构建（`cfg!(debug_assertions)`）。
+/// `npm start` 跑 debug 构建返回 true，`npm run dist` 的正式包恒为 false；
+/// 前端据此只在开发态显示「缓存目录」入口（帮助浮层末尾），正式包界面干净。
+#[tauri::command]
+fn is_dev() -> bool {
+    cfg!(debug_assertions)
+}
+
+/// 打开应用数据目录（`%APPDATA%/com.qingmiaoreader.app[.dev]` 的上一级，其下含 logs / state.json）。
+/// 仅开发态可用：正式包前端不渲染入口，命令层再用 debug_assertions 拦一道，
+/// 避免正式包被手动调用打开目录。与界面文案「缓存目录」对应。
+#[tauri::command]
+fn open_cache_dir(app: AppHandle) -> Result<String, CmdError> {
+    if !cfg!(debug_assertions) {
+        return Err(err("forbidden", "缓存目录入口仅在开发版可用"));
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| err("no_app_dir", format!("取不到应用数据目录：{e}")))?;
     if !dir.is_dir() {
         fs::create_dir_all(&dir).map_err(|e| io_err(e, &dir))?;
     }
@@ -1167,35 +1335,15 @@ fn open_log_dir(app: AppHandle) -> Result<String, CmdError> {
             .spawn()
             .map_err(|e| err("io", format!("打开资源管理器失败：{e}")))?;
     }
-    logger::info("app", format!("打开日志目录 dir={}", dir.display()));
-    Ok(dir.to_string_lossy().into_owned())
-}
-
-/// 用系统默认浏览器打开随包法律文本（如免责声明）。
-/// doc 是白名单枚举，后端映射到固定文件名——前端无法借这个入口打开任意本地文件。
-#[tauri::command]
-fn open_legal_doc(app: AppHandle, doc: String) -> Result<(), CmdError> {
-    let file = match doc.as_str() {
-        "disclaimer" => "disclaimer.html",
-        other => return Err(err("invalid_doc", format!("未知法律文档：{}", other))),
-    };
-    let path = app
-        .path()
-        .resource_dir()
-        .map_err(|e| err("io", format!("取资源目录失败：{e}")))?
-        .join(file);
-    if !path.is_file() {
-        return Err(err("not_found", format!("法律文档不存在：{}", path.display())));
-    }
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("explorer")
-            .arg(&path)
+        std::process::Command::new("open")
+            .arg(&dir)
             .spawn()
-            .map_err(|e| err("io", format!("打开浏览器失败：{e}")))?;
+            .map_err(|e| err("io", format!("打开访达失败：{e}")))?;
     }
-    logger::info("app", format!("打开法律文档 doc={doc} path={}", path.display()));
-    Ok(())
+    logger::info("app", format!("打开缓存目录 dir={}", dir.display()));
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 // ── 入口 ────────────────────────────────────────────────────
@@ -1367,7 +1515,7 @@ fn pick_open_path<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
             return None;
         }
         let p = Path::new(&a);
-        if p.is_dir() || (p.is_file() && is_md(p)) {
+        if p.is_dir() || (p.is_file() && is_openable_arg(p)) {
             // 统一成正斜杠，与拖拽、最近打开、标签路径的既有写法保持一致
             Some(a.replace('\\', "/"))
         } else {
@@ -1572,9 +1720,10 @@ fn main() {
             read_state,
             write_state,
             write_log,
-            open_log_dir,
+            help_dir,
+            is_dev,
+            open_cache_dir,
             trim_memory,
-            open_legal_doc,
             take_startup_path,
             tray_menu_quit
         ])

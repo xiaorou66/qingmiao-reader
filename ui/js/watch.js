@@ -39,13 +39,6 @@ function markDegraded(why) {
   }
 }
 
-function clearDegraded() {
-  const btn = $('#btn-refresh');
-  if (btn) btn.classList.remove('is-alert');
-  syncRefreshBtn();   // 同上：还原 title，但保留禁用态该有的提示
-  degraded = false;
-}
-
 /** 收到后端事件：只有命中当前激活文档才重读，其余标签等切过去时由聚焦比对兜底。 */
 function onChanged(payload) {
   const p = payload && payload.path;

@@ -1,6 +1,8 @@
 // Tauri invoke 薄封装：每条命令一个函数，不做业务逻辑。
 // 走 window.__TAURI__.core.invoke（app.withGlobalTauri = true），不引入 @tauri-apps/api。
 
+import { MD_EXTS, IMAGE_EXTS, CODE_EXTS, MEDIA_EXTS, OPENABLE_EXTS } from './filetypes.js';
+
 const tauri = window.__TAURI__;
 const invoke = tauri && tauri.core ? tauri.core.invoke : null;
 
@@ -37,6 +39,17 @@ export async function scanDir(root, skip = SKIP_DIRS) {
 
 export async function readText(path) {
   return need()('read_text', { req: { path } });
+}
+
+/**
+ * 后端解出的编码名 → 给用户看的一句话；UTF-8 返回空串（不需要提示）。
+ * e2e 的模拟后端返回 'utf8'，真后端返回 'utf-8'，两种都算 UTF-8。
+ * 不能只判 `=== 'gbk'`：UTF-16 文件同样不是 UTF-8，静默读出来用户会以为是内容本身长那样。
+ */
+export function encodingNote(enc) {
+  if (!enc || enc === 'utf-8' || enc === 'utf8') return '';
+  const label = String(enc).toLowerCase().startsWith('utf-16') ? 'UTF-16' : String(enc).toUpperCase();
+  return `该文件不是 UTF-8，已按 ${label} 编码读取`;
 }
 
 /** 登记本地图片，返回可直接给 `<img src>` 用的协议 URL（不占 base64 内存）。 */
@@ -90,21 +103,36 @@ export async function takeStartupPath() {
 /** 打开系统文件夹选择框。返回绝对路径；用户取消返回 null。 */
 export async function pickFolder() {
   const r = await need()('plugin:dialog|open', {
-    options: { directory: true, multiple: false, title: '选择要阅读的文件夹' },
+    options: { directory: true, multiple: false, title: '选择要查看的文件夹' },
   });
   if (!r) return null;
   if (typeof r === 'string') return r;
   return r.path || r.Path || null;
 }
 
-/** 打开系统文件选择框，只选 Markdown 文档。返回绝对路径；用户取消返回 null。 */
+/**
+ * 打开系统文件选择框，可选 Markdown 文档、代码 / 配置 / 纯文本、图片或音视频。返回绝对路径；用户取消返回 null。
+ *
+ * **第一组过滤器必须是「全部可打开类型」的合并组。** Windows 的文件对话框默认选中
+ * `filters[0]`，而 rfd（0.18）只调 `SetFileTypes`、从不调 `SetFileTypeIndex` 去改默认项——
+ * 把「Markdown 文档」放第一组，用户看到的就是「只能打开 md」，代码、图片与音视频得手动切
+ * 右下角「文件类型」下拉才出现。合并组放首位后默认即全部可见，下面四组供用户主动收窄。
+ *
+ * 注意过滤器只管**显示**、不管**校验**：手打文件名仍能返回任意路径，类型拦截由调用方负责。
+ */
 export async function pickFile() {
   const r = await need()('plugin:dialog|open', {
     options: {
       directory: false,
       multiple: false,
-      filters: [{ name: 'Markdown 文档', extensions: ['md', 'markdown'] }],
-      title: '选择要阅读的 Markdown 文档',
+      filters: [
+        { name: '所有可打开的文件', extensions: OPENABLE_EXTS },
+        { name: 'Markdown 文档', extensions: MD_EXTS },
+        { name: '代码 / 配置 / 纯文本', extensions: CODE_EXTS },
+        { name: '图片', extensions: IMAGE_EXTS },
+        { name: '音视频', extensions: MEDIA_EXTS },
+      ],
+      title: '选择要查看的文件',
     },
   });
   if (!r) return null;
@@ -127,12 +155,17 @@ export async function trimMemory() {
   return need()('trim_memory', {});
 }
 
-/** 用资源管理器打开日志目录，返回该目录路径。 */
-export async function openLogDir() {
-  return need()('open_log_dir', {});
+/** 内置帮助文档目录（关于 / 帮助中心 / 更新日志 / 免责声明四份 md 与 img/）。 */
+export async function helpDir() {
+  return need()('help_dir', {});
 }
 
-/** 用系统默认浏览器打开随包法律文本（如「免责声明」）。doc 为固定枚举，不接受任意路径。 */
-export async function openLegalDoc(doc) {
-  return need()('open_legal_doc', { doc });
+/** 是否开发构建（debug_assertions）。正式包恒为 false，只据此显示开发态专用入口。 */
+export async function isDev() {
+  return need()('is_dev', {});
+}
+
+/** 打开缓存目录（应用数据目录，其下含 logs / state.json），仅开发态可用。返回程序打开的目录路径。 */
+export async function openCacheDir() {
+  return need()('open_cache_dir', {});
 }

@@ -4,13 +4,28 @@ import { state } from './state.js';
 import { $, esc, baseName } from './dom.js';
 import { clearOutline, applyOutline } from './outline.js';
 import { updateNetBar } from './netguard.js';
+import { destroyImageView } from './imageview.js';
+import { destroyMediaView } from './mediaview.js';
 
 export function showEmpty() {
   const doc = $('#doc');
   const empty = $('#empty');
   const tabs = $('#tabs');
   if (doc) { doc.hidden = true; doc.innerHTML = ''; }
+  // 最后一个标签关掉后，代码视图的文件名标题条也要收起
+  const codeTitle = $('#code-title');
+  if (codeTitle) {
+    codeTitle.hidden = true;
+    codeTitle.textContent = '';
+    codeTitle.removeAttribute('title');
+  }
   if (tabs) tabs.hidden = true;
+  // 关掉最后一个标签时若它是图片 / 音视频：查看器必须收起，否则空状态被它盖住、
+  // resize 监听一直挂着、视频还会继续出声（没有任何标签会再调 destroy*View）
+  destroyImageView();
+  destroyMediaView();
+  const scroller = $('#scroller');
+  if (scroller) scroller.hidden = false;
   if (empty) empty.hidden = false;
   clearOutline();
   applyOutline();
@@ -41,9 +56,9 @@ export function renderEmpty() {
   if (!empty) return;
   let html =
     `<div class="empty-title">轻瞄阅读器</div>` +
-    `<div class="empty-sub">轻瞄一眼，只读不写...</div>` +
+    `<div class="empty-sub">轻瞄一眼，只看不写...</div>` +
     `<button class="btn-primary" data-act="open-file">打开文件</button>` +
-    `<div class="empty-hint">把 .md 文件拖到这里即可轻松阅读</div>`;
+    `<div class="empty-hint">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频<br>支持查看 md / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件</div>`;
 
   if (state.recent.length) {
     html +=

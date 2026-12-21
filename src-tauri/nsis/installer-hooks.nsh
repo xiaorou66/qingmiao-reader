@@ -50,7 +50,7 @@ LangString ^FontSize 0 "10"
 
 ; 卸载时清除本机阅读痕迹。
 ; Tauri 2.13 卸载器内置「删除应用程序数据」，会删掉
-;   $APPDATA\com.qingmiaoreader.app       （state.json 最近打开路径/标签/设置、window.json、logs/）
+;   $APPDATA\com.qingmiaoreader.app       （state.json 最近打开路径/标签/设置/收藏夹、window.json、logs/）
 ;   $LOCALAPPDATA\com.qingmiaoreader.app  （WebView2 用户数据，含 localStorage 里的阅读位置）
 ; 但该复选框默认不勾选，通常无人手动勾，导致卸载后痕迹残留。
 ; 这里在 Section Uninstall 开头强制启用内置删除逻辑；更新模式（/UPDATE）下

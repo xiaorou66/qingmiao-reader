@@ -33,7 +33,7 @@ LangString webview2DownloadSuccess ${LANG_SIMPCHINESE} "WebView2 引导程序下
 LangString webview2Downloading ${LANG_SIMPCHINESE} "正在下载 WebView2 引导程序..."
 LangString webview2InstallError ${LANG_SIMPCHINESE} "错误：安装 WebView2 时失败，错误代码：$Webview2InstallExitCode"
 LangString webview2InstallSuccess ${LANG_SIMPCHINESE} "成功安装 WebView2"
-LangString deleteAppData ${LANG_SIMPCHINESE} "删除应用程序数据（含阅读记录与设置，卸载时始终清除）"
+LangString deleteAppData ${LANG_SIMPCHINESE} "删除应用程序数据（含阅读记录、收藏与设置，始终清除）"
 
 ; 覆盖 NSIS 内置 MUI 文案：段落之间插入空行，缓解界面文字拥挤。
 ; 自定义语言文件在 MUI_LANGUAGE 之后 include，可覆盖内置同名字符串。

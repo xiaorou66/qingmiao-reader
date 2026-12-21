@@ -4,11 +4,14 @@
 // 第三层：手动刷新（F5 / 顶栏按钮），走与第一层相同的重读路径。
 
 import { state, hooks, isBuiltin } from './state.js';
-import { fileStat, readText, errText, errKind } from './ipc.js';
+import { fileStat, readText, errText, errKind, encodingNote } from './ipc.js';
 import { captureDetails } from './render.js';
 import { closeSearch } from './search.js';
 import { captureAnchor, applyAnchor } from './position.js';
-import { adoptRenamedTab, findTab, renderDoc } from './tabs.js';
+import { adoptRenamedTab, findTab, renderDoc, renderImageTab, renderMediaTab } from './tabs.js';
+import { loadHelpDoc } from './help.js';
+import { isImage, isMedia } from './filetypes.js';
+import { isMediaPlaying } from './mediaview.js';
 import { $, showErrBar, hideErrBar, toast } from './dom.js';
 import { swallow } from './log.js';
 
@@ -21,20 +24,23 @@ function notify() {
 }
 
 /**
- * 同步顶栏刷新按钮的可用性：没有活动文档 / 当前停在内置页时置灰禁用。
- * 判据与 refreshActive 的拒绝条件一致（无 tab 或内置页），保证「看起来能点」与「点了真能刷」不脱节。
- * 与 watch.js 的降级提示（.is-alert）共存：降级只影响提示文案，不改变可用性。
+ * 同步顶栏刷新按钮的可用性：只有没有活动标签时才置灰禁用。
+ * 内置帮助页的正文是随包 md，改完 md 后按 F5 / 点刷新即可重读，所以同样可用（见 doRefresh）。
+ * 与 watch.js 的降级提示（.is-alert）共存：降级只影响普通文件的提示文案，不改变可用性。
  */
 export function syncRefreshBtn() {
   const btn = $('#btn-refresh');
   if (!btn) return;
-  const active = state.session.active;
-  const off = !findTab(active) || isBuiltin(active);
+  const tab = activeTab();
+  const off = !tab;
+  const builtin = !off && isBuiltin(tab.path);
   btn.disabled = off;
   btn.classList.toggle('is-off', off);
   btn.title = off
-    ? (isBuiltin(active) ? '当前是内置信息页面，没有可刷新的文档' : '请先打开一份文档')
-    : (btn.classList.contains('is-alert') ? '自动刷新不可用，请按 F5 手动刷新' : '刷新当前文档（F5）');
+    ? '请先打开一份文件'
+    : (builtin
+      ? '刷新当前页面（F5）'
+      : (btn.classList.contains('is-alert') ? '自动刷新不可用，请按 F5 手动刷新' : '刷新当前文件（F5）'));
 }
 
 /**
@@ -55,7 +61,8 @@ export async function refreshActive(force = false, manual = false) {
     try { await inflight; } catch { /* 前一次失败不影响这次手动重试 */ }
   }
   const peek = activeTab();
-  if (!manual && peek && !isBuiltin(peek.path) && !peek.stat) return false;  // 首次读取还在途中
+  // 首次读取还在途中（无 stat）不重复读；内置页由 doRefresh 直接放行（手动）或返回 false（自动）
+  if (!manual && peek && !peek.stat) return false;
   const p = doRefresh(force, manual);
   inflight = p;
   try {
@@ -70,12 +77,27 @@ let inflight = null;
 async function doRefresh(force, manual) {
   const tab = activeTab();
   if (!tab) {
-    if (manual) toast('当前没有打开的文档');
+    if (manual) toast('当前没有打开的文件');
     return false;
   }
   if (isBuiltin(tab.path)) {
-    if (manual) toast('当前是内置信息页面，没有可刷新的文档');
-    return false;   // 内置页无文件，跳过刷新
+    // 内置帮助页：正文是随包 md（resources/help/*.md），每次激活/刷新都重读。
+    // 只在手动刷新（F5 / 按钮）时重读重渲染——窗口聚焦等自动触发不碰它，
+    // 否则切回应用就会重建 DOM、打断正在看的位置。
+    if (!manual) return false;
+    const anchor = captureAnchor();
+    const details = captureDetails($('#doc'));
+    const h = await loadHelpDoc(tab.path);
+    tab.text = h.text;
+    tab.basePath = h.base;
+    tab.missing = false;
+    hideErrBar();
+    closeSearch();
+    if (!await renderDoc($('#doc'), tab, details)) return false;   // 被另一次渲染顶掉：不恢复位置
+    await applyAnchor(anchor);
+    notify();
+    toast('已刷新', 'ok');
+    return true;
   }
 
   let stat;
@@ -103,11 +125,40 @@ async function doRefresh(force, manual) {
     return false;   // 没变化，什么都不做
   }
 
+  // 音视频标签：只更新 stat 后重挂播放器，同样绝不走 readText。
+  // 播放中的自动刷新（聚焦 / 文件监听）跳过——重挂会重置进度、打断观看；F5 手动强制重挂。
+  if (isMedia(tab.path)) {
+    if (!manual && isMediaPlaying()) return false;
+    tab.stat = { size: stat.size, mtime: stat.mtime };
+    tab.missing = false;
+    hideErrBar();
+    closeSearch();
+    if (!await renderMediaTab(tab)) return false;
+    notify();
+    if (manual) toast('已刷新', 'ok');
+    return true;
+  }
+
+  // 图片标签：只更新 stat 后重挂查看器。绝不能走 readText——二进制读成文本是乱码，
+  // 而且 read_text 的 50MB 上限与图片的 20MB 口径也对不上。
+  if (isImage(tab.path)) {
+    tab.stat = { size: stat.size, mtime: stat.mtime };
+    tab.missing = false;
+    hideErrBar();
+    closeSearch();
+    if (!await renderImageTab(tab)) return false;
+    notify();
+    if (manual) toast('已刷新', 'ok');
+    return true;
+  }
+
   let payload;
+  let note = '';
   try {
     payload = await readText(tab.path);
-    // 手动路径的 GBK 提示并进最后的「已刷新」，避免两条 toast 互相覆盖
-    if (payload.encoding === 'gbk' && !manual) toast('该文件不是 UTF-8，已按 GBK 编码读取');
+    // 手动路径的编码提示并进最后的「已刷新」，避免两条 toast 互相覆盖
+    note = encodingNote(payload.encoding);
+    if (note && !manual) toast(note);
   } catch (e) {
     showErrBar(`重新读取失败：${errText(e)}`, () => { refreshActive(true, true); });
     if (manual) toast('刷新失败：' + errText(e), 'warn', 3500);
@@ -128,7 +179,7 @@ async function doRefresh(force, manual) {
   await applyAnchor(anchor);
   notify();
   if (manual) {
-    toast(payload.encoding === 'gbk' ? '已刷新，该文件不是 UTF-8，已按 GBK 编码读取' : '已刷新', 'ok');
+    toast(note ? '已刷新，' + note : '已刷新', 'ok');
   }
   return true;
 }

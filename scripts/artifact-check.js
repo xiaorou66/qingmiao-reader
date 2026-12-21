@@ -25,10 +25,6 @@ const FILE_ASSOC_MARK = 'QingMiaoReader.Markdown';
 /** 随包分发的第三方许可声明文件名（bundle.resources 里的条目）。 */
 const NOTICES_FILE = 'THIRD-PARTY-NOTICES.txt';
 
-/** 随包分发的免责声明 HTML：关于页底部入口用默认浏览器打开它，三处缺一即入口失效。 */
-const DISCLAIMER_FILE = 'disclaimer.html';
-const DISCLAIMER_MARK = '<h1>免责声明</h1>';
-
 /**
  * 安装界面显示名。只改 NSIS 文案，不改 productName：后者还决定安装目录、卸载登记、
  * 快捷方式、安装包文件名与文件关联 ProgID，改它会让老用户升级变成"新装"。
@@ -116,6 +112,20 @@ function fontFaceFamilies(cssText) {
 }
 
 /**
+ * `ui/` 顶层允许出现的条目。Tauri 的 `frontendDist: "../ui"` 会把整个目录嵌进程序，
+ * 所以**任何放进 ui/ 的文件都会跟着装进用户电脑**——包括误粘进来的第三方源码。
+ *
+ * 起因：曾有一个 ComfyUI 的 `server.py`（1224 行，GPL-3.0）被误粘进 `ui/`，
+ * 与本项目的 PolyForm Noncommercial 是实打实的许可冲突，而打包期没有任何检查能发现它。
+ *
+ * 白名单刻意只列「已知的入口文件与目录」而不是「已知文件类型」：
+ * 按扩展名放行挡不住 `.py` / `.rs` 这类源码，而它们恰恰是许可风险最高的一类。
+ * 新增前端文件时必须同步这里——这是闸门的代价，也是它的作用：
+ * 逼人确认「这个文件确实该装进用户电脑」。
+ */
+const UI_ALLOWED = ['index.html', 'traymenu.html', 'traymenu.js', 'styles.css', 'fonts', 'js', 'vendor'];
+
+/**
  * @param {object} input
  * @param {string} input.version      package.json 里的版本号，如 "0.1.6"
  * @param {string[]} input.files      NSIS 产物文件名列表
@@ -126,18 +136,18 @@ function fontFaceFamilies(cssText) {
  *                                       installer.nsi 只有 !include 引用，判定钩子必须读它
  * @param {string|null} input.langText    src-tauri/nsis/SimpChinese.nsh 内容；安装界面显示名在这里覆盖
  * @param {string|null} input.noticesText THIRD-PARTY-NOTICES.txt 内容；null 表示文件不存在
- * @param {string|null} input.disclaimerText disclaimer.html 内容；null 表示文件不存在
  * @param {string[]|null} input.resources tauri.conf.json 的 bundle.resources；null 表示读不到
  * @param {string|null} input.cssText     ui/styles.css 内容；null 表示读不到
  * @param {boolean[]|null} input.acceleratorKeys [主配置, dev 配置] 各自的
  *        app.windows[0].browserAcceleratorKeys；null 表示配置读不到，undefined 元素表示漏写
+ * @param {string[]|null} input.uiEntries ui/ 顶层的条目名；null 表示读不到
  * @returns {{errors: string[], warnings: string[], notes: string[]}}
  */
 function checkArtifacts(input) {
   const {
     version, files = [], sizeMB = null, fileVersion = null,
-    nsiText = null, hookText = null, langText = null, noticesText = null, disclaimerText = null, resources = null,
-    cssText = null, acceleratorKeys = null,
+    nsiText = null, hookText = null, langText = null, noticesText = null, resources = null,
+    cssText = null, acceleratorKeys = null, uiEntries = null,
   } = input;
   const errors = [];
   const warnings = [];
@@ -157,14 +167,17 @@ function checkArtifacts(input) {
     notes.push(`产物体积 ${sizeMB.toFixed(2)}MB`);
   }
 
-  // 3) 版本资源：安装包属性里的版本必须与 package.json 一致。
+  // 3) 版本资源：安装包属性里的版本必须与构建版本一致。
   //    不同步时用户右键属性看到的是旧版本号，代码里怎么改都看不出来。
+  //    开发包版本是 x.y.z-dev（semver 预发布）：PE 版本资源只保留数字段（1.0.0.0），
+  //    所以用去掉 -后缀 的数字版本做前缀比对；正式包无后缀，行为与原先一致。
+  const numericVersion = String(version).split('-')[0];
   if (!fileVersion) {
     warnings.push('读不到安装包 FileVersion，跳过版本资源校验');
-  } else if (!fileVersion.startsWith(version)) {
-    errors.push(`安装包版本资源为 ${fileVersion}，与 package.json ${version} 不一致`);
+  } else if (!fileVersion.startsWith(numericVersion)) {
+    errors.push(`安装包版本资源为 ${fileVersion}，与构建版本 ${version} 不一致`);
   } else {
-    notes.push(`版本资源 ${fileVersion} 与 package.json 一致`);
+    notes.push(`版本资源 ${fileVersion} 与构建版本一致`);
   }
 
   // 4) 钩子：宏体在 installer-hooks.nsh，installer.nsi 只有 !include 引用。
@@ -285,21 +298,7 @@ function checkArtifacts(input) {
     notes.push('bundle.resources 已声明第三方许可声明');
   }
 
-  // 7a) 免责声明随包：本体、配置、安装脚本三处缺一处，用户点了关于页入口就找不到文件。
-  //     与许可声明分开判，因为它是「点了才失效」的功能——打包期全绿也看不出来。
-  if (disclaimerText === null) {
-    errors.push(`缺少 ${DISCLAIMER_FILE}（应位于 src-tauri/${DISCLAIMER_FILE}）`);
-  } else if (!disclaimerText.includes(DISCLAIMER_MARK)) {
-    errors.push(`${DISCLAIMER_FILE} 内容不完整（缺少「${DISCLAIMER_MARK}」）`);
-  } else if (resources !== null && !resources.includes(DISCLAIMER_FILE)) {
-    errors.push(`tauri.conf.json 的 bundle.resources 未包含 ${DISCLAIMER_FILE}`);
-  } else if (nsiText !== null && !nsiText.includes(DISCLAIMER_FILE)) {
-    errors.push(`installer.nsi 中未找到 ${DISCLAIMER_FILE}：安装目录不会有免责声明，关于页入口会失效`);
-  } else {
-    notes.push('免责声明已随包分发（本体 / resources / installer.nsi 三处齐全）');
-  }
-
-  // 7b) 文档图标的配置项：resources 漏了它，安装脚本里自然也没有 File，
+  // 7a) 文档图标的配置项：resources 漏了它，安装脚本里自然也没有 File，
   //     但报错要指向真正该改的地方（tauri.conf.json 的 bundle.resources）。
   //     resources === null 已在 7) 告警过，这里不重复刷。
   if (resources !== null && !resources.includes(DOCTYPE_ICON_RES)) {
@@ -357,15 +356,34 @@ function checkArtifacts(input) {
     }
   }
 
+  // 11) ui/ 顶层不得有陌生文件：frontendDist 会把整个目录嵌进安装包，
+  //     误粘进来的第三方源码会一路装进用户电脑，且可能带许可冲突（见 UI_ALLOWED 注释）。
+  //     白名单之外的条目一律报错而不是告警——这类东西漏出去是分发物层面的问题，
+  //     打包期不拦就再也没有第二道门。
+  if (uiEntries === null) {
+    warnings.push('读不到 ui/ 目录内容，跳过前端目录白名单校验');
+  } else {
+    const strangers = uiEntries.filter((e) => !UI_ALLOWED.includes(e));
+    if (strangers.length) {
+      errors.push(
+        `ui/ 顶层出现白名单之外的文件（${strangers.join('、')}）：`
+        + 'frontendDist 会把它嵌进安装包分发出去，确认无误请加进 artifact-check.js 的 UI_ALLOWED，'
+        + '否则请移出 ui/'
+      );
+    } else {
+      notes.push(`ui/ 顶层只有已知入口文件与目录（${uiEntries.length} 项）`);
+    }
+  }
+
   return { errors, warnings, notes };
 }
 
 module.exports = {
   checkArtifacts, fontFaceFamilies,
-  MIN_SIZE_MB, FILE_ASSOC_MARK, NOTICES_FILE, DISCLAIMER_FILE, DISCLAIMER_MARK,
+  MIN_SIZE_MB, FILE_ASSOC_MARK, NOTICES_FILE,
   POSTINSTALL_HOOK_MARK, PREUNINSTALL_HOOK_MARK,
   DOCTYPE_ICON_FILE, DOCTYPE_ICON_RES, DOCTYPE_ICON_DEST, DOCTYPE_ICON_MARK,
   DEFAULT_RESTORE_MARK, BACKUP_KEY_MARK, OPEN_WITH_MARK, OPEN_WITH_CLEAN_MARK,
   INSTALLER_DISPLAY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
-  RESERVED_FONT_NAMES,
+  RESERVED_FONT_NAMES, UI_ALLOWED,
 };
