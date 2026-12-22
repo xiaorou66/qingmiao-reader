@@ -5,8 +5,10 @@ const {
   checkArtifacts, fontFaceFamilies,
   MIN_SIZE_MB, FILE_ASSOC_MARK, NOTICES_FILE,
   POSTINSTALL_HOOK_MARK, PREUNINSTALL_HOOK_MARK,
-  DOCTYPE_ICON_FILE, DOCTYPE_ICON_RES, DOCTYPE_ICON_DEST, DOCTYPE_ICON_MARK,
+  UNINSTALL_HOOK_MARK, UNINSTALL_GUARD_CLEAR_MARK, UNINSTALL_GUARD_INPLACE_MARK, UNINSTALL_GUARD_UPDATE_MARK, UNINSTALL_GUARD_EXEDIR_MARK,
   DEFAULT_RESTORE_MARK, BACKUP_KEY_MARK, OPEN_WITH_MARK, OPEN_WITH_CLEAN_MARK,
+  CATEGORY_PROGIDS, MD_ICON_MARK,
+  catDefaultIconMark, catCommandMark, catOpenWithMark, catOpenWithCleanMark, catKeyCleanMark,
   INSTALLER_DISPLAY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
   UI_ALLOWED,
 } = require('./artifact-check');
@@ -35,16 +37,32 @@ const NOTICES_OK = [
  * 安装钩子样本。宏体在 installer-hooks.nsh，不在 installer.nsi——
  * 这正是本次修复的核心：断言必须分别读两个文件，不能只扫 nsi。
  */
+const CAT_LINES = CATEGORY_PROGIDS.map((c) => [
+  catDefaultIconMark(c),
+  catCommandMark(c),
+  ...c.exts.map((e) => catOpenWithMark(c, e)),
+].join('\n')).join('\n');
+const CAT_CLEAN_LINES = CATEGORY_PROGIDS.map((c) => [
+  catKeyCleanMark(c),
+  ...c.exts.map((e) => catOpenWithCleanMark(c, e)),
+].join('\n')).join('\n');
+
 const HOOK_OK = '!include "installer-hooks.nsh"\n'
   + `!macro ${POSTINSTALL_HOOK_MARK.slice(7)}\n`
   + `  ReadRegStr $R0 SHELL_CONTEXT "Software\\Classes\\.md" "${BACKUP_KEY_MARK}"\n`
   + '  WriteRegStr SHELL_CONTEXT "Software\\Classes\\.md" "" "$R0"\n'
   + `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\.md\\OpenWithProgids" "${FILE_ASSOC_MARK}" ""\n`
-  + `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\${FILE_ASSOC_MARK}\\DefaultIcon" "" "$INSTDIR\\${DOCTYPE_ICON_DEST},0"\n`
+  + `  ${MD_ICON_MARK}\n`
+  + `  ${CAT_LINES}\n`
   + '!macroend\n'
   + `!macro ${PREUNINSTALL_HOOK_MARK.slice(7)}\n`
-  + '  StrCpy $DeleteAppDataCheckboxState 1\n'
+  + `  ${UNINSTALL_GUARD_INPLACE_MARK}\n`
+  + `  ${UNINSTALL_GUARD_UPDATE_MARK}\n`
+  + `  ${UNINSTALL_GUARD_CLEAR_MARK}\n`
+  + `  ${UNINSTALL_GUARD_EXEDIR_MARK}\n`
+  + `  ${UNINSTALL_HOOK_MARK}\n`
   + `  DeleteRegValue SHELL_CONTEXT "Software\\Classes\\.md\\OpenWithProgids" "${FILE_ASSOC_MARK}"\n`
+  + `  ${CAT_CLEAN_LINES}\n`
   + '!macroend';
 
 /** 自定义语言文件样本：覆盖 NSIS 内置显示名，productName 不改。 */
@@ -56,7 +74,6 @@ const NSI_OK = '!include "C:\\some\\path\\installer-hooks.nsh"\n'
   + 'Section Install\n'
   + `  !insertmacro APP_ASSOCIATE "md" "${FILE_ASSOC_MARK}"\n`
   + `  File /a "/oname=${NOTICES_FILE}" "..\\THIRD-PARTY-NOTICES.txt"\n`
-  + `  File /a "/oname=${DOCTYPE_ICON_DEST}" "..\\${DOCTYPE_ICON_RES}"\n`
   + 'SectionEnd';
 
 /** 一份全绿的基准输入，各用例只改需要坏掉的那一项。 */
@@ -70,7 +87,7 @@ function base(over) {
     hookText: HOOK_OK,
     langText: LANG_OK,
     noticesText: NOTICES_OK,
-    resources: [NOTICES_FILE, DOCTYPE_ICON_RES],
+    resources: [NOTICES_FILE],
     cssText: '@font-face {\n  font-family: "MiaoReader WenKai";\n'
       + '  src: local("LXGW WenKai"), url("fonts/miaoreader-wenkai.woff2") format("woff2");\n}',
     acceleratorKeys: [false, false],
@@ -84,7 +101,7 @@ console.log('\n[产物断言]');
 let r = checkArtifacts(base());
 eq(r.errors, [], '全部正常：无错误');
 eq(r.warnings, [], '全部正常：无告警');
-eq(r.notes.length, 18, '全部正常：十八项检查都留下了通过记录');
+eq(r.notes.length, 17, '全部正常：十七项检查都留下了通过记录');
 
 r = checkArtifacts(base({ files: ['QingMiaoReader_0.1.6_x64.nsis.zip'] }));
 eq(r.errors.length, 1, '缺少 exe 安装包 → 1 条错误');
@@ -121,7 +138,7 @@ eq(r.warnings.length, 1, '版本资源读不到 → 1 条告警');
 r = checkArtifacts(base({
   nsiText: 'Section Install\nSectionEnd',
 }));
-eq(r.errors.length, 4, 'nsi 极简串：未引入钩子 + 关联/图标/许可 File 全缺 → 4 条错误');
+eq(r.errors.length, 3, 'nsi 极简串：未引入钩子 + 关联/许可 File 全缺 → 3 条错误');
 eq(/未 !include/.test(r.errors[0]), true, '错误信息指明 nsi 未引入钩子');
 
 // POSTINSTALL 宏缺失：DefaultIcon 覆盖无从执行，但 File 已随包 → 1 条错误
@@ -136,31 +153,48 @@ r = checkArtifacts(base({ nsiText: NSI_OK.replace(FILE_ASSOC_MARK, 'OTHER.ProgID
 eq(r.errors.length, 1, 'nsi 侧关联 ProgID 丢失 → 1 条错误');
 eq(/双击 \.md/.test(r.errors[0]), true, '错误信息说明双击打开会失效');
 
-// —— 文档图标相关分支 ——
-
-// 钩子没覆盖 DefaultIcon：图标文件在，但 .md 仍显示主程序图标
+// 卸载钩子缺少升级保护：覆盖安装会先调用旧卸载器，无条件清数据会删掉收藏夹
 r = checkArtifacts(base({
-  hookText: HOOK_OK.replace(DOCTYPE_ICON_MARK, 'DefaultIcon" "" "$INSTDIR\\QingMiaoReader.exe,0'),
+  hookText: HOOK_OK.split(UNINSTALL_GUARD_INPLACE_MARK).join('SOMETHING_ELSE'),
 }));
-eq(r.errors.length, 1, 'DefaultIcon 未被钩子覆盖 → 1 条错误');
-eq(/仍会显示主程序图标/.test(r.errors[0]), true, '错误信息说明症状（还是程序图标）');
+eq(r.errors.length, 1, '卸载钩子未排除安装器原地调用（_?=）→ 1 条错误');
+eq(/覆盖安装/.test(r.errors[0]) && /收藏/.test(r.errors[0]), true, '错误信息说明覆盖升级会丢收藏');
 
-// 路径不对齐：钩子写根目录（旧 bug），图标实际在 icons\filetype 子目录 → 报两处不一致
 r = checkArtifacts(base({
-  hookText: HOOK_OK.replace(DOCTYPE_ICON_DEST, 'markdown.ico'),
+  hookText: HOOK_OK.split(UNINSTALL_GUARD_EXEDIR_MARK).join('SOMETHING_ELSE'),
 }));
-eq(r.errors.length, 1, '钩子路径与 File 落点不一致 → 1 条错误');
-eq(/仍会显示主程序图标/.test(r.errors[0]), true, '按 DefaultIcon 未覆盖处理');
+eq(r.errors.length, 1, '卸载钩子未用 $EXEDIR 区分独立卸载 → 1 条错误');
 
-// 图标文件没随包：DefaultIcon 那行本身含文件名，若用 includes(文件名) 判 File 会漏掉
-r = checkArtifacts(base({ nsiText: NSI_OK.replace(/  File \/a "\/oname=icons\\filetype\\markdown\.ico"[^\n]*\n?/, '') }));
-eq(r.errors.length, 1, '图标未随包（DefaultIcon 行含文件名也不放过）→ 1 条错误');
-eq(/白纸/.test(r.errors[0]), true, '错误信息说明后果（图标变白纸）');
+r = checkArtifacts(base({
+  hookText: HOOK_OK.split(UNINSTALL_GUARD_CLEAR_MARK).join('SOMETHING_ELSE'),
+}));
+eq(r.errors.length, 1, '卸载钩子缺少 /UPDATE 保留分支（置 0）→ 1 条错误');
 
-// 资源配置漏登记：错误要指向 tauri.conf.json，而不是安装脚本
-r = checkArtifacts(base({ resources: [NOTICES_FILE] }));
-eq(r.errors.length, 1, 'bundle.resources 未登记文档图标 → 1 条错误');
-eq(/bundle\.resources 未包含文档图标/.test(r.errors[0]), true, '错误信息指向 tauri.conf.json 配置项');
+// 回归：先无条件置 0 再判断原地调用 → 重装时用户勾选「删除应用程序数据」被吞
+r = checkArtifacts(base({
+  hookText: HOOK_OK.replace(
+    `  ${UNINSTALL_GUARD_INPLACE_MARK}\n`,
+    `  ${UNINSTALL_GUARD_CLEAR_MARK}\n  ${UNINSTALL_GUARD_INPLACE_MARK}\n`
+  ),
+}));
+eq(r.errors.length, 1, '卸载钩子先置 0 再判断原地调用 → 1 条错误');
+eq(/吞掉/.test(r.errors[0]) && /勾选/.test(r.errors[0]), true, '错误信息说明用户勾选会被吞掉');
+
+// 回归：置 0 放在 `_?=` 之后但不在 /UPDATE 分支里 → 仍会无条件清零，同样吞掉勾选
+r = checkArtifacts(base({
+  hookText: HOOK_OK.replace(
+    `  ${UNINSTALL_GUARD_UPDATE_MARK}\n`,
+    `  ${UNINSTALL_GUARD_CLEAR_MARK}\n  ${UNINSTALL_GUARD_UPDATE_MARK}\n`
+  ),
+}));
+eq(r.errors.length, 1, '置 0 不在 /UPDATE 分支里（无条件清零）→ 1 条错误');
+eq(/分支顺序不对/.test(r.errors[0]), true, '错误信息指明三态分支顺序不对');
+
+// 缺少 /UPDATE 分支标记 → 视为保护不全
+r = checkArtifacts(base({
+  hookText: HOOK_OK.split(UNINSTALL_GUARD_UPDATE_MARK).join('SOMETHING_ELSE'),
+}));
+eq(r.errors.length, 1, '卸载钩子缺少 /UPDATE 分支 → 1 条错误');
 
 // —— 「不抢默认程序」相关分支 ——
 
@@ -191,6 +225,47 @@ r = checkArtifacts(base({
 eq(r.errors.length, 1, '卸载未清理 OpenWithProgids → 1 条错误');
 eq(/幽灵/.test(r.errors[0]), true, '错误信息说明会留幽灵项');
 
+// —— 分类 ProgID：系统默认图标不受默认打开方式影响 ——
+
+// md 的 ProgID 图标未覆盖 → .md 仍显示 exe 的 icon.ico
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(MD_ICON_MARK, 'SOMETHING_ELSE') }));
+eq(r.errors.length, 1, '未覆盖 .md 的 DefaultIcon → 1 条错误');
+eq(/分类 ProgID/.test(r.errors[0]), true, '错误信息指明分类 ProgID 配置不完整');
+
+// 分类 ProgID 缺系统图标（或打开命令）→ 关联后回退 exe 图标
+for (const c of CATEGORY_PROGIDS) {
+  r = checkArtifacts(base({ hookText: HOOK_OK.replace(catDefaultIconMark(c), 'SOMETHING_ELSE') }));
+  eq(r.errors.length, 1, `${c.id} 缺 DefaultIcon → 1 条错误`);
+  r = checkArtifacts(base({ hookText: HOOK_OK.replace(catCommandMark(c), 'SOMETHING_ELSE') }));
+  eq(r.errors.length, 1, `${c.id} 缺打开命令 → 1 条错误`);
+  r = checkArtifacts(base({ hookText: HOOK_OK.replace(catKeyCleanMark(c), 'SOMETHING_ELSE') }));
+  eq(r.errors.length, 1, `${c.id} 卸载未清理 ProgID → 1 条错误`);
+  for (const ext of c.exts) {
+    r = checkArtifacts(base({ hookText: HOOK_OK.replace(catOpenWithMark(c, ext), 'SOMETHING_ELSE') }));
+    eq(r.errors.length, 1, `.${ext} 未登记 ${c.id} 候选 → 1 条错误`);
+    r = checkArtifacts(base({ hookText: HOOK_OK.replace(catOpenWithCleanMark(c, ext), 'SOMETHING_ELSE') }));
+    eq(r.errors.length, 1, `.${ext} 卸载未清理 ${c.id} 候选 → 1 条错误`);
+  }
+}
+
+// 分类清单必须与 ui/js/filetypes.js 的单一事实源一致（钩子多写/漏写扩展名都算漂移）
+{
+  const fs = require('fs');
+  const path = require('path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'js', 'filetypes.js'), 'utf8');
+  const list = (name) => {
+    const m = src.match(new RegExp(`export const ${name} = \\[([^\\]]*)\\]`));
+    return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
+  };
+  const codeBody = (src.match(/export const CODE_LANG = \{([\s\S]*?)\n\};/) || [])[1] || '';
+  const codeExts = [...codeBody.matchAll(/([a-z0-9]+)\s*:\s*'/g)].map((x) => x[1]);
+  const byId = Object.fromEntries(CATEGORY_PROGIDS.map((c) => [c.id, c.exts]));
+  eq(byId['QingMiaoReader.Image'], list('IMAGE_EXTS'), '图片类扩展名与 filetypes.js IMAGE_EXTS 一致');
+  eq(byId['QingMiaoReader.Text'], codeExts, '文本代码类扩展名与 filetypes.js CODE_LANG 键序一致');
+  eq(byId['QingMiaoReader.Video'], list('VIDEO_EXTS'), '视频类扩展名与 filetypes.js VIDEO_EXTS 一致');
+  eq(byId['QingMiaoReader.Audio'], list('AUDIO_EXTS'), '音频类扩展名与 filetypes.js AUDIO_EXTS 一致');
+}
+
 r = checkArtifacts(base({ hookText: null }));
 eq(r.errors, [], '钩子文件读不到 → 不报错');
 eq(r.warnings.length, 1, '钩子文件读不到 → 1 条告警');
@@ -200,13 +275,13 @@ eq(r.errors, [], 'installer.nsi 不存在 → 不报错');
 eq(r.warnings.length, 1, 'installer.nsi 不存在 → 1 条告警');
 
 r = checkArtifacts(base({ resources: null }));
-eq(r.errors, [], 'resources 读不到 → 不报错（图标与许可都不重复刷）');
+eq(r.errors, [], 'resources 读不到 → 不报错（许可不重复刷）');
 eq(r.warnings.length, 1, 'resources 读不到 → 只 1 条告警');
 
 // —— 第三方许可相关分支 ——
 
 r = checkArtifacts(base({ resources: ['other.txt'] }));
-eq(r.errors.length, 2, 'bundle.resources 漏了声明文件与文档图标 → 2 条错误');
+eq(r.errors.length, 1, 'bundle.resources 漏了声明文件 → 1 条错误');
 eq(/bundle\.resources 未包含/.test(r.errors[0]), true, '错误信息指向 tauri.conf.json 配置项');
 
 r = checkArtifacts(base({ noticesText: null }));
@@ -285,7 +360,7 @@ r = checkArtifacts(base({
   noticesText: null, resources: [],
   cssText: '@font-face{font-family:"Source Han Serif SC";src:url("a.woff2")}',
 }));
-eq(r.errors.length, 15, '多项异常时十五条错误全部列出');
+eq(r.errors.length, 14, '多项异常时十四条错误全部列出');
 
 // —— ui/ 顶层白名单（frontendDist 会把整个目录嵌进安装包）——
 

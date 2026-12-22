@@ -1,6 +1,6 @@
 {
   "name": "qingmiaoreader",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "description": "轻瞄阅读器 / Qingmiao Reader —— 专注查看 AI 工作流中 Markdown、代码、图片与音视频的轻量阅读器",
@@ -9,7 +9,6 @@
     "vendor": "node scripts/build-vendor.js",
     "notices": "node scripts/build-notices.js",
     "icon": "node scripts/make-icon.js",
-    "icon:md": "node scripts/make-markdown-ico.js",
     "sync-version": "node scripts/sync-version.js",
     "bump": "node scripts/bump.js",
     "test:state": "node scripts/test-state.mjs",

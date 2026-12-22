@@ -1725,6 +1725,8 @@ body.is-dragover::after {
   width: min(560px, 100%);
   max-width: 560px;
 }
+/* 长文件名在窄窗口下折行显示完整标题与元信息；原 nowrap + ellipsis 在小屏会把标题截断。
+   overflow-wrap:anywhere 让无空格的长英文 / 连续串也能断行；宽屏放得下时仍是一行。 */
 .mv-info {
   flex: 0 0 auto;
   max-width: 100%;
@@ -1732,9 +1734,8 @@ body.is-dragover::after {
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* 文件名比「类型 / 大小 / 时长」大 2px、颜色深一档（--text-3 → --text-2） */
 .mv-info .mv-name { font-size: 15px; color: var(--text-2); }

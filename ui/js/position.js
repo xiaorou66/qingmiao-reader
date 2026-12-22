@@ -140,7 +140,10 @@ export function recordNow(path) {
   if (!a) return;
   const pos = readPositions();
   // 大文档存块锚点对象（不受估算高度影响）；普通文档仍存纯数字比例，与旧存档一致
-  pos[p] = typeof a.chunk === 'number' ? a : Math.round((a.ratio || 0) * 10000) / 10000;
+  const value = typeof a.chunk === 'number' ? a : Math.round((a.ratio || 0) * 10000) / 10000;
+  // 先删再写：键顺序代表写入先后（超限时淘汰最早的），重读的文件要排到最新
+  delete pos[p];
+  pos[p] = value;
   writePositions(pos);
 }
 

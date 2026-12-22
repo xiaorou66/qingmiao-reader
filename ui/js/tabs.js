@@ -32,7 +32,7 @@ const IMAGE_MAX = 20 * 1024 * 1024;
 const MEDIA_MAX = 200 * 1024 * 1024;
 /** 同时打开的媒体标签上限。非活动媒体标签不保留播放器元素（切走即销毁），
  *  所以这**不是性能闸门**，只是防止误操作开一堆标签的兜底；真正占用解码器的只有当前标签。 */
-const MEDIA_TAB_MAX = 5;
+const MEDIA_TAB_MAX = 10;
 
 /** 媒体超出 200MB：只弹提示，不提供「仍要打开」。 */
 async function rejectHugeMedia(size) {
@@ -1062,26 +1062,6 @@ function openTabMenu(x, y, path) {
     document.addEventListener('click', onDocClick, true);
     document.addEventListener('keydown', onMenuKey, true);
   }, 0);
-}
-
-/**
- * 清理存档里已下线的内置页标签（例如旧版的 builtin:feedback）。
- * loadHelpDoc 对未知内置页返回空串，恢复出来就是「标签在、正文空白」，
- * 所以必须在启动恢复会话前剔除；普通文档标签与现有四页都不动。
- */
-export function pruneUnknownBuiltinTabs() {
-  const valid = new Set(HELP_PAGES.map((p) => p.path));
-  const before = state.session.tabs;
-  const kept = before.filter((t) => !isBuiltin(t.path) || valid.has(t.path));
-  if (kept.length === before.length) return 0;
-  const removed = before.filter((t) => isBuiltin(t.path) && !valid.has(t.path)).map((t) => t.path);
-  state.session.tabs = kept;
-  if (state.session.active && !kept.some((t) => samePath(t.path, state.session.active))) {
-    state.session.active = kept.length ? kept[0].path : null;
-  }
-  log.info('tabs', `丢弃存档中已下线的内置页标签：${removed.join(', ')}`);
-  saveState();
-  return removed.length;
 }
 
 export function initTabs() {

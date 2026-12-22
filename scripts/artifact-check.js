@@ -10,8 +10,22 @@
 /** 安装包体积下限（MB）。当前约 8.3MB，取 5MB 留足正常增删余量。 */
 const MIN_SIZE_MB = 5;
 
-/** 卸载钩子展开后必然出现的语句，用来确认钩子真的进了安装脚本。 */
+/** 独立卸载时才置 1：强制清除应用数据（含 state.json 与 WebView2 数据）。 */
 const UNINSTALL_HOOK_MARK = 'StrCpy $DeleteAppDataCheckboxState 1';
+
+/**
+ * 升级安装保数据，但尊重用户显式勾选：覆盖安装时安装器的重装页默认先调用旧卸载器，
+ * 调用形式是原地执行（`uninstall.exe _?=<安装目录>`，不带 /UPDATE），会弹出确认页，
+ * 用户的「删除应用程序数据」勾选由 un.ConfirmLeave 写进 $DeleteAppDataCheckboxState。
+ * 钩子规则：/UPDATE 置 0；独立卸载（无 _?= 且 $EXEDIR != $INSTDIR）置 1；
+ * 原地升级不重置，保留用户勾选。注意 `0` 必须出现在判断 `_?=` 之后——
+ * 若在之前无条件置 0，用户勾选会被吞掉（勾了也不删）；若无条件置 1，升级又会误删
+ * （v1.1.1 修过的真实事故）。
+ */
+const UNINSTALL_GUARD_CLEAR_MARK = 'StrCpy $DeleteAppDataCheckboxState 0';
+const UNINSTALL_GUARD_INPLACE_MARK = 'GetOptions} $CMDLINE "_?="';
+const UNINSTALL_GUARD_UPDATE_MARK = 'If} $UpdateMode = 1';
+const UNINSTALL_GUARD_EXEDIR_MARK = '$EXEDIR != $INSTDIR';
 
 /**
  * 文件关联注册必然出现的 ProgID，取自 tauri.conf.json 的
@@ -46,22 +60,6 @@ const POSTINSTALL_HOOK_MARK = '!macro NSIS_HOOK_POSTINSTALL';
 const PREUNINSTALL_HOOK_MARK = '!macro NSIS_HOOK_PREUNINSTALL';
 
 /**
- * 文档类型图标（.md 在资源管理器里显示的那张）。两个前提缺一不可：
- * - 进安装目录：bundle.resources 登记了它，安装脚本里才有 File 指令；
- * - DefaultIcon 指向它：安装钩子覆盖了 Tauri 默认写的 exe 图标。
- * 只做一件的后果分别是「图标变白纸」和「仍显示主程序图标」，都很隐蔽。
- */
-// Tauri 的 bundle.resources 不做摊平：写 `icons/filetype/markdown.ico`，装完就在
-// $INSTDIR\icons\filetype\markdown.ico。三处必须同时对齐这一相对路径，错一处就是
-// 「指向不存在的路径（白纸）」或「断言永远找不到（打包被误中止）」。
-const DOCTYPE_ICON_FILE = 'markdown.ico';
-const DOCTYPE_ICON_RES = 'icons/filetype/markdown.ico';        // tauri.conf.json 里的写法
-const DOCTYPE_ICON_DEST = 'icons\\filetype\\markdown.ico';     // 安装目录里的相对路径（NSIS 反斜杠）
-
-/** DefaultIcon 覆盖语句的唯一标记（钩子源文本里必然出现的字面量）。 */
-const DOCTYPE_ICON_MARK = `DefaultIcon" "" "$INSTDIR\\${DOCTYPE_ICON_DEST}`;
-
-/**
  * 「不抢默认程序」的三条钩子标记。Tauri 的 APP_ASSOCIATE 会把 `.md` 默认值改成
  * ProgID（静默接管从没选过默认程序的机器），且它不写 OpenWithProgids。要把它改回
  * 「只登记为候选、由用户自己选默认」，钩子必须做三件事，缺一件就退回抢默认或留幽灵项：
@@ -75,6 +73,50 @@ const BACKUP_KEY_MARK = `${FILE_ASSOC_MARK}_backup`;
 // 那样「装时没登记、卸载行还在」会被误判成已登记。
 const OPEN_WITH_MARK = `WriteRegStr SHELL_CONTEXT "Software\\Classes\\.md\\OpenWithProgids" "${FILE_ASSOC_MARK}"`;
 const OPEN_WITH_CLEAN_MARK = `DeleteRegValue SHELL_CONTEXT "Software\\Classes\\.md\\OpenWithProgids" "${FILE_ASSOC_MARK}"`;
+
+/**
+ * 分类 ProgID：图片 / 文本代码 / 视频 / 音频各一个，DefaultIcon 指向 Windows 自带的
+ * 文件类型图标（与 pngfile / cssfile / WMP11.AssocFile.* 的 DefaultIcon 同源），
+ * 这样经「打开方式」设为默认后文件图标仍是系统默认样式，而不是 exe 内嵌的 icon.ico。
+ * 为什么不能只靠 Applications\qingmiaoreader.exe：它按 exe 共用、只能放一个图标，
+ * 不同文件类型无法区分（放文档图标会让图片也变成文档图标）。
+ *
+ * 扩展名必须与 ui/js/filetypes.js 的 IMAGE_EXTS / CODE_EXTS / VIDEO_EXTS / AUDIO_EXTS
+ * 一致（test-artifact 有对照断言）。钩子要给每个扩展名写 OpenWithProgids 候选：
+ * 只有登记了候选，用户从「打开方式」选轻瞄时 Windows 才会把默认程序记到分类 ProgID，
+ * 而不是落到 Applications\qingmiaoreader.exe。md/markdown 仍用 Tauri 的
+ * QingMiaoReader.Markdown（覆盖其 DefaultIcon 为文本图标，保持既有默认记录可用）。
+ */
+const CATEGORY_PROGIDS = [
+  {
+    id: 'QingMiaoReader.Image', desc: '图片文件', icon: 'imageres.dll,-83',
+    exts: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'],
+  },
+  {
+    id: 'QingMiaoReader.Text', desc: '文本文件', icon: 'shell32.dll,-151',
+    exts: [
+      'py', 'js', 'mjs', 'cjs', 'ts', 'ps1', 'sh', 'bash', 'zsh', 'rs', 'go', 'java',
+      'c', 'h', 'cpp', 'cc', 'hpp', 'cs', 'rb', 'php', 'sql', 'kt', 'swift', 'lua', 'r', 'pl',
+      'diff', 'patch', 'json', 'yaml', 'yml', 'toml', 'ini', 'xml', 'wxml', 'html', 'htm',
+      'css', 'scss', 'less', 'wxss', 'txt', 'rst', 'log', 'env', 'mdx',
+    ],
+  },
+  {
+    id: 'QingMiaoReader.Video', desc: '视频文件', icon: 'wmploc.dll,-730',
+    exts: ['mp4', 'webm', 'ogv'],
+  },
+  {
+    id: 'QingMiaoReader.Audio', desc: '音频文件', icon: 'wmploc.dll,-732',
+    exts: ['mp3', 'm4a', 'wav', 'ogg', 'oga', 'flac'],
+  },
+];
+const TEXT_FILE_ICON = 'shell32.dll,-151';
+const MD_ICON_MARK = `WriteRegStr SHELL_CONTEXT "Software\\Classes\\${FILE_ASSOC_MARK}\\DefaultIcon" "" "$WINDIR\\System32\\${TEXT_FILE_ICON}"`;
+const catDefaultIconMark = (c) => `WriteRegStr SHELL_CONTEXT "Software\\Classes\\${c.id}\\DefaultIcon" "" "$WINDIR\\System32\\${c.icon}"`;
+const catCommandMark = (c) => `WriteRegStr SHELL_CONTEXT "Software\\Classes\\${c.id}\\shell\\open\\command" "" '"$INSTDIR\\qingmiaoreader.exe" "%1"'`;
+const catOpenWithMark = (c, ext) => `WriteRegStr SHELL_CONTEXT "Software\\Classes\\.${ext}\\OpenWithProgids" "${c.id}" ""`;
+const catOpenWithCleanMark = (c, ext) => `DeleteRegValue SHELL_CONTEXT "Software\\Classes\\.${ext}\\OpenWithProgids" "${c.id}"`;
+const catKeyCleanMark = (c) => `DeleteRegKey SHELL_CONTEXT "Software\\Classes\\${c.id}"`;
 
 /**
  * 第三方声明必须覆盖的几件事。缺任何一条，说明文件在但在「说空话」：
@@ -192,6 +234,34 @@ function checkArtifacts(input) {
     if (hookText.includes(PREUNINSTALL_HOOK_MARK)
         && nsiText.includes('installer-hooks.nsh')) {
       notes.push('卸载钩子已在源文件中定义且被 installer.nsi 引入');
+
+      // 独立卸载才强制清数据；覆盖升级原地调用时保留用户在确认页的勾选。
+      // 位置判定（顺序必须为 _?= → /UPDATE → 置 0 → $EXEDIR 判断 → 置 1）：
+      // - 置 0 在 `_?=` 判断之前 = 无条件先清零，用户勾选被吞（勾了也不删，171929 前的问题）；
+      // - 置 0 不在 /UPDATE 分支里（在 `_?=` 之后、/UPDATE 判断之前）= 同样吞掉勾选；
+      // - 置 1 不在 $EXEDIR 判断之后 = 可能无视原地调用强制删除（旧版升级误删数据）。
+      const iInplace = hookText.indexOf(UNINSTALL_GUARD_INPLACE_MARK);
+      const iUpdate = hookText.indexOf(UNINSTALL_GUARD_UPDATE_MARK);
+      const iClear = hookText.indexOf(UNINSTALL_GUARD_CLEAR_MARK);
+      const iExedir = hookText.indexOf(UNINSTALL_GUARD_EXEDIR_MARK);
+      const iOne = hookText.indexOf(UNINSTALL_HOOK_MARK);
+      const hasGuardMarks = iInplace >= 0 && iUpdate >= 0 && iClear >= 0 && iExedir >= 0 && iOne >= 0;
+      const guardOrderOk = hasGuardMarks
+        && iInplace < iUpdate && iUpdate < iClear
+        && iExedir < iOne;
+      if (guardOrderOk) {
+        notes.push('卸载钩子独立卸载时清数据、原地升级保留用户勾选（覆盖升级默认保留收藏 / 设置 / 阅读位置）');
+      } else if (hasGuardMarks) {
+        errors.push(
+          '卸载钩子三态分支顺序不对（应为 判断 _?= → /UPDATE 分支置 0 → $EXEDIR 判断后置 1）：'
+          + '置 0 不在 /UPDATE 分支里会吞掉用户勾选的「删除应用程序数据」，置 1 不在 $EXEDIR 判断后会误删升级数据'
+        );
+      } else {
+        errors.push(
+          '卸载钩子缺少升级保护：未区分独立卸载、原地升级与 /UPDATE 更新'
+          + '——覆盖安装时旧卸载器会删掉 state.json（收藏夹 / 设置 / 会话）与阅读位置，或无法按勾选删除'
+        );
+      }
     } else {
       errors.push('卸载钩子未定义（installer-hooks.nsh 缺 !macro NSIS_HOOK_PREUNINSTALL）'
         + '或 installer.nsi 未 !include 它：卸载时不会清除应用数据');
@@ -208,36 +278,14 @@ function checkArtifacts(input) {
       );
     }
 
-    // 5b) 文档图标：两件事独立、缺一不可，且失败后果不同——
-    //     ① DefaultIcon 被安装钩子覆盖：没有就仍显示主程序图标；
-    //     ② 图标文件真的随包进了安装目录：没有就指向不存在的路径，图标变白纸。
-    //     两者在开发机上完全看不出来，必须装一遍才暴露。
-    //     注意 ② 不能用 includes(文件名) 判：① 那行本身就含文件名，会被误判成文件已进包。
+    // 5b) 安装钩子必须定义 POSTINSTALL 宏：恢复 .md 默认关联与「打开方式」候选登记
+    //     都在这里；缺了宏体，APP_ASSOCIATE 的抢默认行为不会被撤销。
     if (!hookText.includes(POSTINSTALL_HOOK_MARK)) {
-      errors.push('安装钩子源文件中未定义 !macro NSIS_HOOK_POSTINSTALL：文档图标覆盖无从执行');
-    } else if (hookText.includes(DOCTYPE_ICON_MARK)) {
-      notes.push('安装钩子已覆盖文件关联的 DefaultIcon');
-    } else {
       errors.push(
-        `installer-hooks.nsh 中未找到 DefaultIcon 覆盖（${DOCTYPE_ICON_MARK}），`
-        + '.md 仍会显示主程序图标'
+        '安装钩子源文件中未定义 !macro NSIS_HOOK_POSTINSTALL：恢复 .md 默认关联与「打开方式」候选登记不会执行'
       );
-    }
-
-    if (nsiText.includes(`/oname=${DOCTYPE_ICON_DEST}`)) {
-      notes.push(`文档图标已随包进入安装目录（${DOCTYPE_ICON_DEST}）`);
     } else {
-      errors.push(
-        `installer.nsi 中未找到 ${DOCTYPE_ICON_DEST} 的 File 指令：安装目录没有该文件，`
-        + 'DefaultIcon 指向空路径，图标会显示为白纸'
-      );
-    }
-
-    // 路径不对齐比「没写」更隐蔽：注册表写了、File 也有，但两处相对路径不同，
-    // 结果就是 DefaultIcon 指向一个装完并不存在的路径。单独钉死这一致性。
-    if (hookText.includes(DOCTYPE_ICON_MARK)
-        && nsiText.includes(`/oname=${DOCTYPE_ICON_DEST}`)) {
-      notes.push('文档图标的注册表路径与随包落点一致');
+      notes.push('安装钩子已定义 NSIS_HOOK_POSTINSTALL（恢复 .md 默认关联与「打开方式」候选登记）');
     }
 
     // 5c) 「不抢默认程序」：APP_ASSOCIATE 会把 .md 默认值改成 QingMiaoReader（静默接管
@@ -262,6 +310,31 @@ function checkArtifacts(input) {
       notes.push('卸载钩子会清理「打开方式」候选，不留幽灵项');
     } else {
       errors.push('卸载钩子未删除 OpenWithProgids 候选：卸载后「打开方式」里留幽灵项');
+    }
+
+    // 5d) 分类 ProgID：DefaultIcon 用系统自带文件图标 + 每个扩展名登记「打开方式」候选 + 卸载清理。
+    //     缺任何一环，用户从「打开方式」选轻瞄后记录的仍是按 exe 共用的 Applications ProgID，
+    //     图标回退 icon.ico；或卸载后留下指向不存在 ProgID 的候选。
+    {
+      const missing = [];
+      if (!hookText.includes(MD_ICON_MARK)) missing.push('.md 默认图标覆盖');
+      for (const c of CATEGORY_PROGIDS) {
+        if (!hookText.includes(catDefaultIconMark(c))) missing.push(`${c.id} 系统图标`);
+        if (!hookText.includes(catCommandMark(c))) missing.push(`${c.id} 打开命令`);
+        if (!hookText.includes(catKeyCleanMark(c))) missing.push(`${c.id} 卸载清理`);
+        for (const ext of c.exts) {
+          if (!hookText.includes(catOpenWithMark(c, ext))) missing.push(`.${ext} 候选登记`);
+          if (!hookText.includes(catOpenWithCleanMark(c, ext))) missing.push(`.${ext} 候选清理`);
+        }
+      }
+      if (missing.length) {
+        errors.push(
+          `分类 ProgID 配置不完整（缺 ${missing.length} 项：${missing.slice(0, 6).join('、')}${missing.length > 6 ? ' 等' : ''}）：`
+          + '文件关联会回退到按 exe 共用的 Applications\\qingmiaoreader.exe，文件图标变成程序图标 icon.ico'
+        );
+      } else {
+        notes.push('分类 ProgID（图片 / 文本代码 / 视频 / 音频）使用系统默认文件图标，并登记「打开方式」候选与卸载清理');
+      }
     }
 
     // 6) 第三方许可真的进包：bundle.resources 写了但安装脚本里没有 File 指令，
@@ -296,15 +369,6 @@ function checkArtifacts(input) {
     errors.push(`tauri.conf.json 的 bundle.resources 未包含 ${NOTICES_FILE}`);
   } else {
     notes.push('bundle.resources 已声明第三方许可声明');
-  }
-
-  // 7a) 文档图标的配置项：resources 漏了它，安装脚本里自然也没有 File，
-  //     但报错要指向真正该改的地方（tauri.conf.json 的 bundle.resources）。
-  //     resources === null 已在 7) 告警过，这里不重复刷。
-  if (resources !== null && !resources.includes(DOCTYPE_ICON_RES)) {
-    errors.push(`tauri.conf.json 的 bundle.resources 未包含文档图标 ${DOCTYPE_ICON_RES}`);
-  } else if (resources !== null) {
-    notes.push('bundle.resources 已声明文档图标');
   }
 
   // 8) 声明文件本体：存在且在说该说的事。文件被清空、只留标题、漏抄某份全文，
@@ -382,8 +446,10 @@ module.exports = {
   checkArtifacts, fontFaceFamilies,
   MIN_SIZE_MB, FILE_ASSOC_MARK, NOTICES_FILE,
   POSTINSTALL_HOOK_MARK, PREUNINSTALL_HOOK_MARK,
-  DOCTYPE_ICON_FILE, DOCTYPE_ICON_RES, DOCTYPE_ICON_DEST, DOCTYPE_ICON_MARK,
+  UNINSTALL_HOOK_MARK, UNINSTALL_GUARD_CLEAR_MARK, UNINSTALL_GUARD_INPLACE_MARK, UNINSTALL_GUARD_UPDATE_MARK, UNINSTALL_GUARD_EXEDIR_MARK,
   DEFAULT_RESTORE_MARK, BACKUP_KEY_MARK, OPEN_WITH_MARK, OPEN_WITH_CLEAN_MARK,
+  CATEGORY_PROGIDS, TEXT_FILE_ICON, MD_ICON_MARK,
+  catDefaultIconMark, catCommandMark, catOpenWithMark, catOpenWithCleanMark, catKeyCleanMark,
   INSTALLER_DISPLAY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
   RESERVED_FONT_NAMES, UI_ALLOWED,
 };

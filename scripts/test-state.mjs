@@ -48,6 +48,7 @@ globalThis.window = {
 const {
   loadState, snapshot, DEFAULT_SETTINGS, CONFIG_VERSION,
   state, FAV_MAX, FAV_ALIAS_MAX, aliasWidth, isFavorite, getFavorite, addFavorite, removeFavorite, renameFavorite, clearFavorites,
+  POSITION_MAX, readPositions, writePositions,
 } = await import(
   pathToFileURL(path.join(tmpRoot, 'js/state.js')).href
 );
@@ -428,6 +429,77 @@ eq(splitTopLevel(voids, 200).join(''), voids, 'void 元素（hr/br）不影响�
 // 严重不平衡的 HTML：宁可整段不切，也不能切出半个元素
 const broken = '<div><p>没有闭合';
 eq(splitTopLevel(broken, 4), [broken], '无法回到顶层时整段返回，不做危险切分');
+
+/* ── 5. 阅读位置存储（上限、淘汰、写失败提示） ───────────── */
+
+console.log('\n[阅读位置]');
+
+eq(POSITION_MAX, 2000, '阅读位置上限为 2000 条');
+
+// 正常写入与读回
+kv = {};
+eq(writePositions({ 'C:/docs/a.md': 0.25, 'C:/docs/b.md': { chunk: 1, elem: 0, inner: 0.5, vp: 40 } }), true,
+  '正常写入返回 true');
+eq(readPositions(), {
+  'C:/docs/a.md': 0.25,
+  'C:/docs/b.md': { chunk: 1, elem: 0, inner: 0.5, vp: 40 },
+}, '按原样读回（数字比例与块锚点对象）');
+
+// 恰好上限：一条不淘汰
+kv = {};
+const exact = {};
+for (let i = 0; i < POSITION_MAX; i++) exact['C:/docs/e' + i + '.md'] = i / POSITION_MAX;
+writePositions(exact);
+let stored = readPositions();
+eq(Object.keys(stored).length, POSITION_MAX, '恰好 2000 条时不淘汰');
+ok(stored['C:/docs/e0.md'] !== undefined && stored['C:/docs/e1999.md'] !== undefined, '最早与最新的记录都在');
+
+// 超过上限：保留最新 2000 条，淘汰最早写入的 5 条
+kv = {};
+const over = {};
+for (let i = 0; i < POSITION_MAX + 5; i++) over['C:/docs/g' + i + '.md'] = i / (POSITION_MAX + 5);
+writePositions(over);
+stored = readPositions();
+eq(Object.keys(stored).length, POSITION_MAX, '超过上限时裁剪到 2000 条');
+eq(Object.keys(stored).slice(0, 2), ['C:/docs/g5.md', 'C:/docs/g6.md'], '最早写入的 5 条被淘汰（新序列从 g5 开始）');
+ok(!('C:/docs/g4.md' in stored), 'g4 及更早的记录已不在存储中');
+ok(stored['C:/docs/g2004.md'] !== undefined, '最后写入的记录仍在');
+
+// 写失败（配额满）：返回 false + 警告提示；连续失败不重复弹，成功一次后重新武装
+{
+  let notifyCount = 0;
+  const toastEl = {
+    _text: '', className: '', hidden: true,
+    classList: { add() {}, remove() {} },
+    get textContent() { return this._text; },
+    set textContent(v) { this._text = v; notifyCount += 1; },
+  };
+  globalThis.document = { querySelector: (sel) => (sel === '#toast' ? toastEl : null) };
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = () => 0;
+  globalThis.clearTimeout = () => {};
+  const realSetItem = globalThis.localStorage.setItem;
+  globalThis.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+
+  eq(writePositions({ 'C:/docs/x.md': 0.1 }), false, '配额写满时写入返回 false');
+  eq(notifyCount, 1, '写入失败弹一次警告提示');
+  ok(toastEl.textContent.includes('阅读位置保存失败') && toastEl.className.includes('warn'),
+    '提示文案与样式明确指出保存失败');
+  writePositions({ 'C:/docs/y.md': 0.2 });
+  eq(notifyCount, 1, '连续写入失败不重复弹提示（避免滚动时刷屏）');
+
+  globalThis.localStorage.setItem = realSetItem;
+  eq(writePositions({ 'C:/docs/z.md': 0.3 }), true, '恢复可写后写入成功');
+  globalThis.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+  writePositions({ 'C:/docs/w.md': 0.4 });
+  eq(notifyCount, 2, '成功一次后再失败会重新提示');
+
+  globalThis.localStorage.setItem = realSetItem;
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
+  delete globalThis.document;
+}
 
 /* ── 收尾 ───────────────────────────────────────────────── */
 

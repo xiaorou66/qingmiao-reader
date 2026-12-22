@@ -231,7 +231,7 @@ const SCAN = {
 };
 
 // 媒体夹具：不进 SCAN（目录树可见文件数有精确断言 14/13，加进来会连带改一堆计数），
-// 只给 mock 的 file_stat / media_src / read_media 命中。每个目录一份，用来验「同目录复用」与「上限 5」。
+// 只给 mock 的 file_stat / media_src / read_media 命中。每个目录一份，用来验「同目录复用」与「上限 10」。
 const MEDIA_FIXTURES = [
   { path: `${E2E_ROOT}\\clip.mp4`, size: 1024, mtime: 1765000000000 },
   { path: `${E2E_ROOT}\\voice.mp3`, size: 2048, mtime: 1765000000000 },
@@ -242,6 +242,11 @@ const MEDIA_FIXTURES = [
   { path: `${E2E_ROOT}\\d2\\a2.flac`, size: 1800, mtime: 1765000000000 },
   { path: `${E2E_ROOT}\\d3\\v3.webm`, size: 1900, mtime: 1765000000000 },
   { path: `${E2E_ROOT}\\d4\\x.m4a`, size: 2000, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d5\\y.mp3`, size: 2100, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d6\\z.mp3`, size: 2200, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d7\\w.flac`, size: 2300, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d8\\u.m4a`, size: 2400, mtime: 1765000000000 },
+  { path: `${E2E_ROOT}\\d9\\reject.mp4`, size: 2500, mtime: 1765000000000 },
   { path: `${E2E_ROOT}\\big\\huge.mp4`, size: 25 * 1024 * 1024, mtime: 1765000000000 },
   { path: `${E2E_ROOT}\\big\\over.mp4`, size: 201 * 1024 * 1024, mtime: 1765000000000 },
 ];
@@ -2887,31 +2892,10 @@ async function main() {
     eq(dateSource.hasAt, true, 'pushRecent 写入有效时间戳（日期列的数据来源）');
     eq(dateSource.style.nowrap, true, '日期列不换行，宽度稳定');
 
-    // 旧存档里残留已下线的内置页标签（问题反馈）不能在启动后变成空白正文
-    const pruned = await evaluate(`(async () => {
-      const S = await import('./js/state.js');
-      const T = await import('./js/tabs.js');
-      const stale = { path: 'builtin:feedback', title: '问题反馈', root: null, missing: false, text: null, stat: null, touched: 0 };
-      const about = { path: 'builtin:about', title: '关于轻瞄', root: null, missing: false, text: null, stat: null, touched: 0 };
-      S.state.session.tabs = [stale, about];
-      S.state.session.active = stale.path;
-      const n = T.pruneUnknownBuiltinTabs();
-      return {
-        n,
-        stale: S.state.session.tabs.some((t) => t.path === stale.path),
-        about: S.state.session.tabs.some((t) => t.path === about.path),
-        active: S.state.session.active,
-      };
-    })()`);
-    eq(pruned.n, 1, '剔除一个已下线的内置页标签');
-    eq(pruned.stale, false, '失效的「问题反馈」标签不再保留');
-    eq(pruned.about, true, '仍在使用的内置页标签保留');
-    eq(pruned.active, 'builtin:about', '活动标签从下线页回落到现存标签');
-
     console.log('\n[目录树灰显：不支持的文件]');
     // 扫描已放开到全部文件：打不开的要灰显可见，而不是从树里消失。
     // 第 4 步后 py / json / sh / txt 都能打开（走代码视图），灰显样本换成 .zip。
-    // 先自己加载目录：上一个用例把 tabs 换成了内置页，不能依赖它留下的树。
+    // 先自己加载目录，不依赖前面用例留下的树。
     const dim = await evaluate(`(async () => {
       const T = await import('./js/tree.js');
       await T.loadFolder(${JSON.stringify(E2E_ROOT)});
@@ -4245,26 +4229,31 @@ async function main() {
     eq(mvDarkShadow, 'none', '深色主题媒体区不加内描边与内阴影');
 
 
-    // 媒体标签上限：5 个（跨目录、音视频合计）；同目录复用不占新名额
+    // 媒体标签上限：10 个（跨目录、音视频合计）；同目录复用不占新名额
     const mvCap = await evaluate(`(async () => {
       const T = await import('./js/tabs.js');
       const S = await import('./js/state.js');
       const I = await import('./js/filetypes.js');
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const open = async (p) => { const ok = await T.openTab(p); await wait(180); return ok; };
-      const five = [
+      const ten = [
         ${JSON.stringify(E2E_ROOT + '/assets/shot.mp4')},
         ${JSON.stringify(E2E_ROOT + '/sub/s1.mp3')},
         ${JSON.stringify(E2E_ROOT + '/d1/v1.mp4')},
         ${JSON.stringify(E2E_ROOT + '/d2/a2.flac')},
         ${JSON.stringify(E2E_ROOT + '/d3/v3.webm')},
+        ${JSON.stringify(E2E_ROOT + '/d4/x.m4a')},
+        ${JSON.stringify(E2E_ROOT + '/d5/y.mp3')},
+        ${JSON.stringify(E2E_ROOT + '/d6/z.mp3')},
+        ${JSON.stringify(E2E_ROOT + '/d7/w.flac')},
+        ${JSON.stringify(E2E_ROOT + '/d8/u.m4a')},
       ];
       const results = [];
-      for (const f of five) results.push(await open(f));
-      const count5 = S.state.session.tabs.filter((t) => I.isMedia(t.path)).length;
+      for (const f of ten) results.push(await open(f));
+      const count10 = S.state.session.tabs.filter((t) => I.isMedia(t.path)).length;
       document.querySelector('#toast').textContent = '';
-      const sixOk = await open(${JSON.stringify(E2E_ROOT + '/d4/x.m4a')});
-      const count6 = S.state.session.tabs.filter((t) => I.isMedia(t.path)).length;
+      const elevenOk = await open(${JSON.stringify(E2E_ROOT + '/d9/reject.mp4')});
+      const countAfterReject = S.state.session.tabs.filter((t) => I.isMedia(t.path)).length;
       const toastText = document.querySelector('#toast').textContent;
       // 同目录复用已满上限时仍可换文件：不新增标签
       const reuseOk = await open(${JSON.stringify(E2E_ROOT + '/d1/v1b.mp4')});
@@ -4276,17 +4265,17 @@ async function main() {
         await wait(60);
       }
       return {
-        results, count5, sixOk, count6, toastText, reuseOk, countAfterReuse, activeAfterReuse,
+        results, count10, elevenOk, countAfterReject, toastText, reuseOk, countAfterReuse, activeAfterReuse,
         leftMedia: S.state.session.tabs.filter((t) => I.isMedia(t.path)).length,
       };
     })()`);
-    eq(mvCap.results, [true, true, true, true, true], '跨 5 个目录的媒体各开一个标签都成功');
-    eq(mvCap.count5, 5, '当前媒体标签数为 5');
-    eq(mvCap.sixOk, false, '第 6 个目录的媒体被拒绝（上限 5）');
-    eq(mvCap.count6, 5, '被拒绝后媒体标签数仍为 5');
-    ok(mvCap.toastText.includes('最多同时打开 5 个音视频文件'), `超上限提示写明 5 个（${mvCap.toastText}）`);
+    eq(mvCap.results, [true, true, true, true, true, true, true, true, true, true], '跨 10 个目录的媒体各开一个标签都成功');
+    eq(mvCap.count10, 10, '当前媒体标签数为 10');
+    eq(mvCap.elevenOk, false, '第 11 个目录的媒体被拒绝（上限 10）');
+    eq(mvCap.countAfterReject, 10, '被拒绝后媒体标签数仍为 10');
+    ok(mvCap.toastText.includes('最多同时打开 10 个音视频文件'), `超上限提示写明 10 个（${mvCap.toastText}）`);
     eq(mvCap.reuseOk, true, '满上限时同目录换文件仍可复用（不占新名额）');
-    eq(mvCap.countAfterReuse, 5, '同目录复用后媒体标签数不变');
+    eq(mvCap.countAfterReuse, 10, '同目录复用后媒体标签数不变');
     ok(mvCap.activeAfterReuse.endsWith('v1b.mp4'), '复用后激活到新的同目录文件');
     eq(mvCap.leftMedia, 0, '清理后无残留媒体标签');
 

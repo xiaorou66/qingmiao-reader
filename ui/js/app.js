@@ -19,7 +19,7 @@ import {
   loadFolder, initTree, renderTree, renderStat, setCollapsed, applyTreeWidth, highlightActive,
   revealActivePath, revealFirstEntry, syncRootClear, refreshFolder,
 } from './tree.js';
-import { activateTab, closeTab, cycleTab, initTabs, pruneUnknownBuiltinTabs, renderTabs, findTab, openTab, openHelpPage, closeAllTabs, reopenClosedTab } from './tabs.js';
+import { activateTab, closeTab, cycleTab, initTabs, renderTabs, findTab, openTab, openHelpPage, closeAllTabs, reopenClosedTab } from './tabs.js';
 import { renderHelpPanel, initDevMode } from './help.js';
 import { initFavorites, renderFavoritesPanel } from './favorites.js';
 import { refreshActive, initRefresh, syncRefreshBtn } from './refresh.js';
@@ -663,7 +663,6 @@ function initEmpty() {
     const act = e.target.closest('[data-act]');
     if (!act) return;
     if (act.dataset.act === 'open-file') chooseFile();
-    else if (act.dataset.act === 'open') chooseFolder();   // 兼容旧 DOM，正常路径已不再产生
     else if (act.dataset.act === 'clear-recent') { clearRecent(); renderEmpty(); }
   });
 }
@@ -811,8 +810,6 @@ async function boot() {
 
   initTheme();
   await loadState();
-  // 旧存档里可能留有已下线的内置页标签（如问题反馈），不剔除会恢复出空白正文的标签。
-  pruneUnknownBuiltinTabs();
   applyTheme();
   applyTreeWidth();
 

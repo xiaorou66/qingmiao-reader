@@ -277,12 +277,11 @@ export async function loadState() {
         !state.session.tabs.some((t) => samePath(t.path, state.session.active))) {
       state.session.active = state.session.tabs.length ? state.session.tabs[0].path : null;
     }
-    // v0.1.6 起「最近打开」从目录改为单个 .md 文件；旧存档里的目录项带 docCount，
-    // 加载时丢弃，避免把目录当成文档去打开。图片同样算「打开过的文件」，用 isOpenable 判定。
+    // 「最近打开」只收合法路径且可打开的文件（图片同样算打开过的文件），
+    // 数量不超过上限；手改坏的存档不能带进非法项。
     state.recent = Array.isArray(raw.recent)
       ? raw.recent
-          .filter((r) => r && typeof r.path === 'string' && r.docCount === undefined &&
-                     isOpenable(r.path))
+          .filter((r) => r && typeof r.path === 'string' && isOpenable(r.path))
           .slice(0, RECENT_MAX)
       : [];
     // 收藏文件夹：逐项校验（空值 / 非字符串丢弃）、正斜杠归一、按 samePath 去重、截断到上限。
@@ -338,6 +337,12 @@ export const flushState = persistNow;
 
 /* ── 持久化：localStorage（阅读位置 + 主题镜像） ─────────── */
 
+/** 阅读位置最多保留的条数；超出时淘汰最早写入的记录（对象键顺序即写入先后）。 */
+export const POSITION_MAX = 2000;
+
+/** 写入失败的提示只弹一次，直到某次写入成功后重新武装，避免滚动时反复弹提示。 */
+let posWriteWarned = false;
+
 export function readPositions() {
   try {
     const v = JSON.parse(localStorage.getItem(LS_POS));
@@ -347,8 +352,26 @@ export function readPositions() {
   }
 }
 
+/**
+ * 写入阅读位置；超限先裁剪再写。
+ * @returns {boolean} 是否写入成功（配额满时为 false）
+ */
 export function writePositions(obj) {
-  try { localStorage.setItem(LS_POS, JSON.stringify(obj)); } catch { /* 配额满时静默放弃 */ }
+  const keys = Object.keys(obj);
+  if (keys.length > POSITION_MAX) {
+    for (const k of keys.slice(0, keys.length - POSITION_MAX)) delete obj[k];
+  }
+  try {
+    localStorage.setItem(LS_POS, JSON.stringify(obj));
+    posWriteWarned = false;
+    return true;
+  } catch {
+    if (!posWriteWarned) {
+      posWriteWarned = true;
+      toast('阅读位置保存失败：本地存储空间不足', 'warn', 3500);
+    }
+    return false;
+  }
 }
 
 /** 把主题 / 字号镜像到 localStorage，供 <head> 内联脚本同步读取（防首帧闪白）。 */
