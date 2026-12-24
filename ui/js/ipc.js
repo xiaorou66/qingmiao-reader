@@ -100,6 +100,14 @@ export async function takeStartupPath() {
   return need()('take_startup_path', {});
 }
 
+/**
+ * 取走启动参数里「存在但类型不支持」的路径（右键 → 打开方式 → 轻瞄）。
+ * 后端取一次即清空；没有则返回 null。
+ */
+export async function takeStartupRejected() {
+  return need()('take_startup_rejected', {});
+}
+
 /** 打开系统文件夹选择框。返回绝对路径；用户取消返回 null。 */
 export async function pickFolder() {
   const r = await need()('plugin:dialog|open', {

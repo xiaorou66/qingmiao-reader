@@ -451,6 +451,7 @@ function mockScript() {
         return 'C:/e2e/appdata';
       }
       case 'take_startup_path': return null;
+      case 'take_startup_rejected': return null;
       case 'scan_dir': {
         // 加载态测试：故意让这一轮扫描慢下来，好在中途断言左树确实换成了加载态。
         // 只在显式设了延迟时生效，其余用例的时序不受影响。
@@ -5009,6 +5010,62 @@ async function main() {
         document.querySelector('#btn-file').click();
       })()
     `), false);
+
+    console.log('\n[启动参数里的不支持类型：必须给出提示]');
+    // 右键 → 打开方式 → 轻瞄：后端判定「存在但类型不支持」时单独 emit open-path-rejected。
+    // 以前这类路径被后端静默丢弃，表现是「应用启动了、什么都没发生」。
+    // 这条链路不经过 file_stat（后端已判定过），所以只断言提示与「没有副作用」。
+    const rejProbe = (trigger) => evaluate(`(async () => {
+      const S = await import('./js/state.js');
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const snap = () => ({
+        reads: cnt('read_text'), scans: cnt('scan_dir'), stats: cnt('file_stat'),
+        tabs: S.state.session.tabs.length, root: String(S.state.session.root || ''),
+      });
+      const before = snap();
+      window.__E2E_TRIGGER_MISSING__ = '';
+      document.querySelector('#toast').textContent = '';
+      ${trigger}
+      await new Promise((r) => setTimeout(r, 400));
+      const m = document.querySelector('#modal');
+      const shown = !!(m && !m.hidden);
+      const text = shown ? m.textContent : '';
+      if (shown) m.querySelector('[data-act="ok"]').click();
+      await new Promise((r) => setTimeout(r, 120));
+      return {
+        before, after: snap(), shown, text,
+        toast: document.querySelector('#toast').textContent,
+        closed: document.querySelector('#modal').hidden,
+        missing: window.__E2E_TRIGGER_MISSING__ || '',
+      };
+    })()`);
+
+    const rejZip = await rejProbe(trigEvent('open-path-rejected', ZIP));
+    ok(!rejZip.missing, `启动参数拒绝 zip：入口已就绪（${rejZip.missing || '已注册'}）`);
+    eq(rejZip.shown, false, '启动参数拒绝 zip：不弹办公文档提示层');
+    ok(rejZip.toast.includes('pack.zip'), `启动参数拒绝 zip：提示带文件名（${rejZip.toast}）`);
+    ok(rejZip.toast.includes('不支持打开'), '启动参数拒绝 zip：明确说明打不开');
+    eq(rejZip.after.reads, rejZip.before.reads, '启动参数拒绝 zip：不触发 read_text');
+    eq(rejZip.after.scans, rejZip.before.scans, '启动参数拒绝 zip：不扫描目录');
+    eq(rejZip.after.tabs, rejZip.before.tabs, '启动参数拒绝 zip：不会开出标签');
+    eq(rejZip.after.root, rejZip.before.root, '启动参数拒绝 zip：root 不变');
+
+    const rejOffice = await rejProbe(trigEvent('open-path-rejected', OFFICE_FILE));
+    ok(!rejOffice.missing, '启动参数拒绝 docx：入口已就绪');
+    eq(rejOffice.shown, true, '启动参数拒绝 docx：走办公文档专用提示层');
+    ok(
+      rejOffice.text.includes('「report.docx」是Word 文档，建议用 WPS Office 或 Microsoft Office 查看。'),
+      '启动参数拒绝 docx：提示层文案指向办公软件',
+    );
+    ok(rejOffice.closed, '启动参数拒绝 docx：点「知道了」后弹层关闭');
+    eq(rejOffice.after.reads, rejOffice.before.reads, '启动参数拒绝 docx：不触发 read_text');
+    eq(rejOffice.after.scans, rejOffice.before.scans, '启动参数拒绝 docx：不扫描目录');
+    eq(rejOffice.after.tabs, rejOffice.before.tabs, '启动参数拒绝 docx：不会开出标签');
+    eq(rejOffice.after.root, rejOffice.before.root, '启动参数拒绝 docx：root 不变');
+
+    // 回归：拒绝事件不得影响已有会话——root 与标签数在两条用例前后保持一致。
+    eq(rejOffice.after.root, rejZip.before.root, '拒绝提示不改动当前会话的 root');
+    eq(rejOffice.after.tabs, rejZip.before.tabs, '拒绝提示不改动当前会话的标签');
 
     // 回归：拖入 >200MB 视频被拒时，不能把它所在目录加载进左树。
     // 曾经 openFileWithRoot 先 loadFolder 再 openTab：文件没打开，目录却切到了 big/。

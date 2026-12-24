@@ -14,6 +14,10 @@ QM 也寓意 Quick Markdown —— A lightweight Markdown reader, quick to view,
 
 ![界面预览-暗黑色主题](docs/images/查看skill效果-深色.png)
 
+![界面预览-视频播放](docs/images/视频播放.png)
+
+![界面预览-图片预览](docs/images/图片预览.png)
+
 
 ---
 
@@ -57,7 +61,7 @@ QM 也寓意 Quick Markdown —— A lightweight Markdown reader, quick to view,
 1. 到 [Releases](../../releases) 下载 `QingmiaoReader_x.x.x_x64-setup.exe`
 2. 双击安装（简体中文向导，可选「仅我 / 所有用户」、是否创建桌面快捷方式）
 3. 启动后点顶栏**打开文件夹**或**打开文件**，也可把文件夹 / 单个文件拖进窗口，或在路径框输入路径后回车
-4. 若想把轻瞄设为某类文件的默认打开方式（双击即用轻瞄打开）：右键该类型的任意文件（如 `.md`）→「打开方式」→「选择其他应用」→ 选 QingmiaoReader 并勾选「始终使用此应用打开 `.md` 文件」。轻瞄**不会主动抢默认程序**；想换回其他程序，同样在右键「打开方式」里选回并设为始终即可。设为默认后文件图标保持系统默认样式，不会变成轻瞄程序图标。
+4. 若想把轻瞄设为某类文件的默认打开方式（双击即用轻瞄打开）：右键该类型的任意文件（如 `.md`）→「打开方式」→「选择其他应用」→ 选 QingmiaoReader 并勾选「始终使用此应用打开 `.md` 文件」。轻瞄**不会主动抢默认程序**；想换回其他程序，同样在右键「打开方式」里选回并设为始终即可。设为默认后文件图标按类别显示轻瞄自带的文件类型图标（代码 / 配置 / 文本 / 文档 / 图片 / 视频 / 音频），不会变成程序图标。
 
 **卸载会清除本机阅读痕迹**：最近打开的文件路径、已开标签、收藏的文件夹、阅读位置记录、窗口位置、设置与运行日志都存放在应用数据目录，卸载时一并删除，不残留「读过哪些本地文件」的记录。
 
@@ -89,6 +93,7 @@ QM 也寓意 Quick Markdown —— A lightweight Markdown reader, quick to view,
 | `npm run notices` | 重新生成第三方许可声明（依赖版本变化后需重跑；`npm run dist` 会自动执行） |
 | `npm start` | 开发模式启动（用 `tauri.dev.conf.json`，数据隔离，带沙箱兼容参数） |
 | `npm run icon` | 重新生成应用图标 |
+| `node scripts/make-filetype-icons.js` | 重新生成 16 类文件类型图标（`src-tauri/icons/filetype/`，供文件关联的 `DefaultIcon` 引用） |
 | `npm run sync-version` | 按 `package.json` 同步版本到各源文件 |
 | `npm run bump patch\|minor` | 递增 `package.json` 的版本号（patch / minor）并自动同步各源文件（内部调用 sync-version） |
 | `npm test` | 快速回归测试 |
@@ -119,7 +124,6 @@ QingmiaoReader/
 │  └─ tauri.*.conf.json   开发 / 发布 / 默认配置
 ├─ scripts/               vendor / 字体子集 / 许可声明 / 图标 / 版本同步 / 打包
 ├─ docs/                  公开文档
-│  ├─ CHANGELOG.md        版本更新记录
 │  ├─ images/             README 截图
 │  └─ legal/              许可证正文（OFL、MIT、BSD、Apache、EPL）
 ├─ LICENSE                软件许可全文（PolyForm Noncommercial 1.0.0）
@@ -133,7 +137,6 @@ QingmiaoReader/
 
 | 文档 | 内容 |
 |---|---|
-| [docs/CHANGELOG.md](docs/CHANGELOG.md) | 各版本更新记录与安装包路径 |
 | [docs/legal/](docs/legal/) | 第三方许可证正文（OFL 1.1、MIT、BSD-3、Apache-2.0、EPL-2.0） |
 
 > 产品需求、开发说明、开发计划、人工测试用例等内部设计文档不在公开仓库中。

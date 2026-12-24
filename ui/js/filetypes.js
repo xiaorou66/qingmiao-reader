@@ -90,7 +90,6 @@ const openableGroup = OPENABLE_EXTS.map(escExt).join('|');
 const officeGroup = OFFICE_EXTS.map(escExt).join('|');
 const imageGroup = IMAGE_EXTS.map(escExt).join('|');
 const videoGroup = VIDEO_EXTS.map(escExt).join('|');
-const audioGroup = AUDIO_EXTS.map(escExt).join('|');
 const mediaGroup = MEDIA_EXTS.map(escExt).join('|');
 
 /** 路径结尾是受支持扩展名：`foo.md` / `FOO.MARKDOWN` 为真。 */
@@ -114,7 +113,6 @@ const IMAGE_RE = new RegExp(`\\.(${imageGroup})$`, 'i');
 /** 路径结尾是音视频扩展名。 */
 const MEDIA_RE = new RegExp(`\\.(${mediaGroup})$`, 'i');
 const VIDEO_RE = new RegExp(`\\.(${videoGroup})$`, 'i');
-const AUDIO_RE = new RegExp(`\\.(${audioGroup})$`, 'i');
 
 /** 链接 href 指向本地音视频（可带 `#` 片段，写法与 isMarkdownHref 同口径）。 */
 const MEDIA_HREF_RE = new RegExp(`\\.(${mediaGroup})(\\#.*)?$`, 'i');
@@ -166,10 +164,6 @@ export function isMedia(path) {
 
 export function isVideo(path) {
   return VIDEO_RE.test(path);
-}
-
-export function isAudio(path) {
-  return AUDIO_RE.test(path);
 }
 
 /** href 是否指向本地音视频（正文链接点击后开媒体标签）。 */

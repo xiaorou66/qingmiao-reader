@@ -176,8 +176,8 @@ struct ScanResp {
 
 /// 可作为文档打开的扩展名。扫描本身**不再按扩展名过滤**——目录树要看得见整个
 /// 文件夹（含代码、配置、图片），才能判断「这个 skill 里有什么」；能否打开由前端
-/// 按扩展名决定并把不支持的灰显。`pick_open_path` 仍用它过滤启动参数：
-/// 双击一个打不开的文件不该把应用唤起来。
+/// 按扩展名决定并把不支持的灰显。`classify_open_args` 仍用它判定启动参数：
+/// 命中即直接打开，未命中但文件存在则交给前端提示「不支持」。
 const MD_EXTS: [&str; 2] = ["md", "markdown"];
 /// 代码 / 配置 / 纯文本扩展名：与前端 `ui/js/filetypes.js` 的 `CODE_LANG` 键**一一对应**
 /// （顺序也一致，便于逐项核对）。只用于放行启动参数，不登记文件关联。
@@ -1501,33 +1501,88 @@ fn snapshot_win(window: &tauri::Window) -> Option<WinState> {
 ///
 /// 取走即清空（`Option::take`），不是读到就一直留着：否则用户关掉这份文档、
 /// 关窗、再启动，会莫名其妙又自动打开同一篇。
+///
+/// 两个槽位分开存：`path` 是可打开的，`rejected` 是「存在但类型不支持」的——
+/// 后者必须传到前端弹提示，静默丢弃的表现是「应用启动了、什么都没发生」。
 #[derive(Default)]
-struct PendingOpen(Mutex<Option<String>>);
+struct PendingOpen {
+    path: Mutex<Option<String>>,
+    rejected: Mutex<Option<String>>,
+}
+
+impl PendingOpen {
+    fn from_args<I: IntoIterator<Item = String>>(args: I) -> Self {
+        let c = classify_open_args(args);
+        PendingOpen { path: Mutex::new(c.accept), rejected: Mutex::new(c.reject) }
+    }
+}
+
+/// 命令行参数的分类结果。
+#[derive(Default)]
+struct OpenArgs {
+    /// 可直接打开的路径（目录或受支持类型），取第一个
+    accept: Option<String>,
+    /// 真实存在但类型不支持的文件，取第一个
+    reject: Option<String>,
+}
+
+/// 路径是否就是本进程自己的 exe。
+///
+/// argv[0] 永远存在且打不开，不排除的话每次启动都会被当成「不支持的文件」弹一次提示。
+fn is_self_exe(p: &Path) -> bool {
+    let Ok(cur) = std::env::current_exe() else { return false };
+    match (fs::canonicalize(p), fs::canonicalize(cur)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// 把命令行参数分成「可打开」与「存在但不支持」两类。
+///
+/// 三分判定：
+/// - `-` 开头 / 路径不存在 / 本进程 exe → 忽略（安装器临时参数、argv[0] 不该弹提示）
+/// - 目录或可打开类型 → `accept`
+/// - 存在的文件但类型不支持 → `reject`
+///
+/// 路径统一成正斜杠，与拖拽、最近打开、标签路径的既有写法保持一致。
+fn classify_open_args<I: IntoIterator<Item = String>>(args: I) -> OpenArgs {
+    let mut out = OpenArgs::default();
+    for a in args {
+        if a.starts_with('-') {
+            continue;
+        }
+        let p = Path::new(&a);
+        if p.is_dir() || (p.is_file() && is_openable_arg(p)) {
+            if out.accept.is_none() {
+                out.accept = Some(a.replace('\\', "/"));
+            }
+        } else if p.is_file() && !is_self_exe(p) && out.reject.is_none() {
+            out.reject = Some(a.replace('\\', "/"));
+        }
+    }
+    out
+}
 
 /// 从命令行参数里挑出可打开的路径。
 ///
 /// 不按位置取——各平台/各调用方是否附带 argv[0] 并不一致，按位置取会时对时错。
-/// 改为按内容认：必须真实存在，且是目录或 `.md` 文件。这样 exe 自身、`--flag`
-/// 开关、安装器塞进来的临时参数都会被自然过滤，不需要维护参数白名单。
+/// 改为按内容认：必须真实存在，且是目录或受支持类型。
+/// 生产路径统一走 `classify_open_args`，这里只给测试用（断言 accept 侧口径）。
+#[cfg(test)]
 fn pick_open_path<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
-    args.into_iter().find_map(|a| {
-        if a.starts_with('-') {
-            return None;
-        }
-        let p = Path::new(&a);
-        if p.is_dir() || (p.is_file() && is_openable_arg(p)) {
-            // 统一成正斜杠，与拖拽、最近打开、标签路径的既有写法保持一致
-            Some(a.replace('\\', "/"))
-        } else {
-            None
-        }
-    })
+    classify_open_args(args).accept
 }
 
 /// 前端启动时调用一次，取走待打开路径。取走后即清空。
 #[tauri::command]
 fn take_startup_path(state: State<'_, PendingOpen>) -> Option<String> {
-    state.0.lock().ok().and_then(|mut g| g.take())
+    state.path.lock().ok().and_then(|mut g| g.take())
+}
+
+/// 前端启动时调用一次，取走「存在但类型不支持」的路径。取走后即清空。
+#[tauri::command]
+fn take_startup_rejected(state: State<'_, PendingOpen>) -> Option<String> {
+    state.rejected.lock().ok().and_then(|mut g| g.take())
 }
 
 /// 关窗时是否藏进托盘。托盘没建起来必须返回 false（退出），
@@ -1658,13 +1713,23 @@ fn main() {
             // 必须把路径转交给已运行的实例，否则用户看到窗口跳到前台、文件却没打开。
             // 存一份 + emit 一份：emit 覆盖前端已就绪的常态，存的那份兜住
             // 「第二实例来得太快、前端还没建立监听」的窗口期。
-            if let Some(p) = pick_open_path(args) {
+            let classified = classify_open_args(args);
+            if let Some(p) = classified.accept {
                 if let Some(state) = app.try_state::<PendingOpen>() {
-                    if let Ok(mut g) = state.0.lock() {
+                    if let Ok(mut g) = state.path.lock() {
                         *g = Some(p.clone());
                     }
                 }
                 let _ = app.emit("open-path", p);
+            }
+            // 不支持的类型也要告知前端：否则用户只看到窗口跳到前台、文件没开也没说为什么。
+            if let Some(r) = classified.reject {
+                if let Some(state) = app.try_state::<PendingOpen>() {
+                    if let Ok(mut g) = state.rejected.lock() {
+                        *g = Some(r.clone());
+                    }
+                }
+                let _ = app.emit("open-path-rejected", r);
             }
             show_main_window(app);
             logger::info("app", "检测到第二个实例启动，已切换到已有窗口");
@@ -1706,7 +1771,7 @@ fn main() {
             });
         })
         // 冷启动时先把命令行里的路径记下来，等前端启动完成后取走
-        .manage(PendingOpen(Mutex::new(pick_open_path(std::env::args()))))
+        .manage(PendingOpen::from_args(std::env::args()))
         .invoke_handler(tauri::generate_handler![
             scan_dir,
             read_text,
@@ -1725,6 +1790,7 @@ fn main() {
             open_cache_dir,
             trim_memory,
             take_startup_path,
+            take_startup_rejected,
             tray_menu_quit
         ])
         .setup(|app| {

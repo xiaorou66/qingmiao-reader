@@ -12,7 +12,7 @@ const { checkArtifacts } = require('./artifact-check');
 
 const ROOT = path.resolve(__dirname, '..');
 const NSIS_DIR = path.join(ROOT, 'src-tauri/target/release/bundle/nsis');
-const CHANGELOG = path.join(ROOT, 'docs/CHANGELOG.md');
+const CHANGELOG = path.join(ROOT, 'docs/design/CHANGELOG.md');
 
 // 开发包构建期间会被临时写入版本号的文件；打包结束（无论成败）原样还原。
 // Cargo.lock 也要还原：Cargo.toml 版本变化时 Cargo 会改写 lock 里本包的 version。
@@ -216,9 +216,17 @@ function verifyArtifacts(files, version) {
     uiEntries = fs.readdirSync(path.join(ROOT, 'ui'));
   } catch (_) { /* 目录读不到就交给判定层告警，不在这里中断 */ }
 
+  // 文件类型图标：钩子的 DefaultIcon 指向 $INSTDIR\icons\filetype\<名>.ico，
+  // 缺文件或没进包，装完这些类型的图标会回退成 exe 内嵌的眼睛图标。
+  let filetypeIcons = null;
+  try {
+    filetypeIcons = fs.readdirSync(path.join(ROOT, 'src-tauri/icons/filetype'))
+      .filter((f) => f.endsWith('.ico'));
+  } catch (_) { /* 目录读不到就交给判定层告警 */ }
+
   const { errors, warnings, notes } = checkArtifacts({
     version, files, sizeMB, fileVersion, nsiText, hookText, langText, noticesText, resources,
-    cssText, acceleratorKeys, uiEntries,
+    cssText, acceleratorKeys, uiEntries, filetypeIcons,
   });
 
   for (const n of notes) console.log(`[dist] ${n}`);
@@ -308,7 +316,7 @@ function buildAndCollect({ argv, mode, version }) {
   // 把本次发布产生的元数据一起提交，让 tag 指向完整快照。
   const touched = [
     'package.json', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.release.conf.json',
-    'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'ui/js/build-info.js', 'docs/CHANGELOG.md',
+    'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'ui/js/build-info.js',
     'src-tauri/THIRD-PARTY-NOTICES.txt',
   ];
   execFileSync('git', ['add', ...touched], { cwd: ROOT, stdio: 'inherit' });

@@ -810,8 +810,6 @@ input { font: inherit; color: inherit; }
 #doc > :first-child { margin-top: 0; }
 
 #doc p { margin: .8em 0; }
-/* 关于页 slogan：固定行高 1.8，不随正文行高三档变化 */
-#doc .about-slogan { line-height: 1.8; }
 #doc a { color: var(--accent); text-decoration: none; }
 #doc a:hover { text-decoration: underline; }
 #doc hr { border: none; border-top: 1px solid var(--border); margin: 1.6em 0; }

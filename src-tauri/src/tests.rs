@@ -517,6 +517,65 @@ fn pick_open_path_accepts_only_existing_openable_or_dir() {
 }
 
 #[test]
+fn classify_open_args_reports_unsupported_existing_file() {
+    let root = tmp_dir("argv-reject");
+    let md = root.join("笔记.md");
+    fs::write(&md, "# a").unwrap();
+    let zip = root.join("pack.zip");
+    fs::write(&zip, b"PK").unwrap();
+    let docx = root.join("report.docx");
+    fs::write(&docx, b"PK").unwrap();
+    let missing = root.join("不存在.zip");
+    let sub = root.join("子目录");
+    fs::create_dir_all(&sub).unwrap();
+
+    let s = |p: &PathBuf| p.to_string_lossy().into_owned();
+    let norm = |p: &PathBuf| s(p).replace('\\', "/");
+
+    // 存在但类型不支持 → 进 reject（前端据此弹提示），accept 保持为空
+    let c = classify_open_args(vec![s(&zip)]);
+    assert_eq!(c.accept, None);
+    assert_eq!(c.reject.as_deref(), Some(norm(&zip).as_str()));
+
+    // 多个不支持的只取第一个
+    let c = classify_open_args(vec![s(&zip), s(&docx)]);
+    assert_eq!(c.reject.as_deref(), Some(norm(&zip).as_str()));
+
+    // 不存在的路径、开关参数：既不接受也不提示（安装器临时参数不该弹提示）
+    let c = classify_open_args(vec![s(&missing), "--flag".to_string()]);
+    assert_eq!(c.accept, None);
+    assert_eq!(c.reject, None);
+
+    // 本进程 exe（argv[0]）必须被忽略，否则每次启动都会弹一次「不支持」
+    let exe = std::env::current_exe().unwrap();
+    let c = classify_open_args(vec![s(&exe)]);
+    assert_eq!(c.accept, None);
+    assert_eq!(c.reject, None, "argv[0] 是本进程 exe，不该被当成不支持的文件");
+
+    // 可打开的与不支持的并存：各取第一个，互不覆盖
+    let c = classify_open_args(vec![s(&exe), s(&zip), s(&md), s(&sub)]);
+    assert_eq!(c.accept.as_deref(), Some(norm(&md).as_str()));
+    assert_eq!(c.reject.as_deref(), Some(norm(&zip).as_str()));
+
+    // 目录走 accept
+    let c = classify_open_args(vec![s(&sub)]);
+    assert_eq!(c.accept.as_deref(), Some(norm(&sub).as_str()));
+    assert_eq!(c.reject, None);
+
+    // 拒绝路径同样统一成正斜杠
+    assert!(!classify_open_args(vec![s(&zip)]).reject.unwrap().contains('\\'));
+
+    // PendingOpen 两个槽位各存一份，取走即清空
+    let pending = PendingOpen::from_args(vec![s(&zip), s(&md)]);
+    assert_eq!(pending.path.lock().unwrap().take().as_deref(), Some(norm(&md).as_str()));
+    assert_eq!(pending.rejected.lock().unwrap().take().as_deref(), Some(norm(&zip).as_str()));
+    assert!(pending.path.lock().unwrap().is_none());
+    assert!(pending.rejected.lock().unwrap().is_none());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn is_content_event_ignores_access() {
     use notify::event::{AccessKind, CreateKind, ModifyKind, RemoveKind};
     assert!(is_content_event(&EventKind::Create(CreateKind::File)));

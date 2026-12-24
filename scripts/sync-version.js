@@ -1,6 +1,6 @@
 // 版本单一事实源：package.json.version。
 // 同步到 src-tauri/*.json 与 Cargo.toml，并生成 ui/js/build-info.js（关于页版本号/日期占位符的数据源）。
-// 改动点来自 git log：仅供 dist.js 追加 docs/CHANGELOG.md；
+// 改动点来自 git log：仅供 dist.js 追加 docs/design/CHANGELOG.md（私有文档仓库，不上传公开仓库）；
 // 帮助页正文是 src-tauri/resources/help/*.md（关于/帮助/更新日志/免责声明），由主人手写维护；
 // 其中关于页的「当前版本号」写 {{APP_VERSION}} · {{APP_DATE}}，前端 help.js 读取本文件替换，发版无需手改 md。
 const fs = require('fs');

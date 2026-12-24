@@ -7,7 +7,7 @@ import {
   readPositions, resetSettings, hooks, isBuiltin, clearNetAllowed,
   FONT_SIZE_OPTS, LINE_HEIGHT_OPTS, NET_OPTS,
 } from './state.js';
-import { pickFolder, pickFile, openExternal, openCacheDir, errText, fileStat, errKind, takeStartupPath } from './ipc.js';
+import { pickFolder, pickFile, openExternal, openCacheDir, errText, fileStat, errKind, takeStartupPath, takeStartupRejected } from './ipc.js';
 import { isMarkdownHref, isMediaHref, isImage, isMedia, isTextTab, isCode, isPlain, isOpenable, isOffice } from './filetypes.js';
 import { log, errMsg, initLog, swallow } from './log.js';
 import {
@@ -130,6 +130,31 @@ function listenOpenPath() {
       toast('无法打开：' + errText(err), 'warn');
     });
   });
+
+  // 不支持的类型同样要给出提示：否则用户只看到窗口跳到前台、文件没开也没说为什么。
+  EV.listen('open-path-rejected', (e) => {
+    const p = e && e.payload;
+    if (!p || !bootReady) return;
+    takeStartupRejected().catch(() => {});
+    log.info('boot', `第二实例转发的不支持路径 ${p}`);
+    notifyRejected(p).catch((err) => {
+      log.warn('boot', '提示不支持类型失败 ' + errMsg(err));
+    });
+  });
+}
+
+/**
+ * 提示「这份文件打不开」：后端已判定路径真实存在但类型不支持
+ * （右键 → 打开方式 → 轻瞄）。判定口径在后端，这里只负责把原因说出来，不再尝试打开。
+ */
+async function notifyRejected(rawPath) {
+  const p = toFwdPath(rawPath);
+  if (!p) return;
+  if (isOffice(p)) {
+    await officeDialog(p);
+    return;
+  }
+  toast(`不支持打开「${baseName(p)}」；轻瞄专注查看 Markdown、代码、图片与音视频`, 'warn', 4000);
 }
 
 /**
@@ -922,6 +947,14 @@ async function boot() {
   if (late) {
     log.info('boot', `补开启动窗口期内的转发路径 ${late}`);
     await openIncoming(late);
+  }
+
+  // 不支持的类型：冷启动与启动窗口期内到达的转发路径都从这里取一次（取走即清空）。
+  // 放在会话恢复之后：提示不该挡住窗口内容，窗口照常恢复上次会话。
+  const rejected = await takeStartupRejected().catch(() => null);
+  if (rejected) {
+    log.info('boot', `启动参数含不支持的类型 ${rejected}`);
+    await notifyRejected(rejected);
   }
   syncRefreshBtn();   // 空状态 / 会话恢复不走 onActiveChanged，这里兜底同步刷新按钮可用性
   bootReady = true;

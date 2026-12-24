@@ -1,11 +1,7 @@
 // 产物断言（纯函数）：输入是已经采集好的事实，输出是错误 / 告警清单。
-//
-// 为什么不直接写进 dist.js：文件存在、文件名带版本，都不代表包是对的。
-// v0.1.6 出现过「同版本重打包把旧版本路径改坏」——脚本一路绿灯、产物看着正常，
-// 只能靠人眼或用户发现。产物层没有断言，等于发布没有闸门。
-//
-// 这里刻意不做 IO：采集（stat / 读 PE 版本 / 读 nsi / 读文本）留在 dist.js，
-// 判定全在本文件，于是每个分支都能用普通 node 断言跑，不需要打包一次。
+// 采集（stat / 读 PE 版本 / 读 nsi / 读文本）留在 dist.js，判定全在本文件，
+// 于是每个分支都能用普通 node 断言跑，不需要打包一次。
+// 踩坑：v0.1.6 同版本重打包把旧版本路径改坏，脚本一路绿灯——产物层必须有断言。
 
 /** 安装包体积下限（MB）。当前约 8.3MB，取 5MB 留足正常增删余量。 */
 const MIN_SIZE_MB = 5;
@@ -26,15 +22,6 @@ const UNINSTALL_GUARD_CLEAR_MARK = 'StrCpy $DeleteAppDataCheckboxState 0';
 const UNINSTALL_GUARD_INPLACE_MARK = 'GetOptions} $CMDLINE "_?="';
 const UNINSTALL_GUARD_UPDATE_MARK = 'If} $UpdateMode = 1';
 const UNINSTALL_GUARD_EXEDIR_MARK = '$EXEDIR != $INSTDIR';
-
-/**
- * 文件关联注册必然出现的 ProgID，取自 tauri.conf.json 的
- * `bundle.fileAssociations[0].name`。Tauri 的 APP_ASSOCIATE 会写
- * `Software\Classes\<ProgID>` 与 `<ProgID>\shell\open\command`——这个串不在，
- * 即使用户把本应用设为默认，双击 .md 也无程序可用。
- * 注意：APP_ASSOCIATE 并不写 OpenWithProgids，也不该让它决定默认程序归属。
- */
-const FILE_ASSOC_MARK = 'QingMiaoReader.Markdown';
 
 /** 随包分发的第三方许可声明文件名（bundle.resources 里的条目）。 */
 const NOTICES_FILE = 'THIRD-PARTY-NOTICES.txt';
@@ -60,63 +47,130 @@ const POSTINSTALL_HOOK_MARK = '!macro NSIS_HOOK_POSTINSTALL';
 const PREUNINSTALL_HOOK_MARK = '!macro NSIS_HOOK_PREUNINSTALL';
 
 /**
- * 「不抢默认程序」的三条钩子标记。Tauri 的 APP_ASSOCIATE 会把 `.md` 默认值改成
- * ProgID（静默接管从没选过默认程序的机器），且它不写 OpenWithProgids。要把它改回
- * 「只登记为候选、由用户自己选默认」，钩子必须做三件事，缺一件就退回抢默认或留幽灵项：
- * - 读 APP_ASSOCIATE 留下的 `_backup` 并写回 .md 默认值（撤销接管）；
- * - 写 `.md\OpenWithProgids\<ProgID>`（登记为「打开方式」候选）；
- * - 卸载时删掉该 OpenWithProgids 项（否则留下指向不存在程序的幽灵候选）。
+ * 随包附带的文件类型图标（src-tauri/icons/filetype/<名>.ico，由
+ * scripts/make-filetype-icons.js 生成），每个类别的 DefaultIcon 指向其中一张。
+ * 注意：ProgID 没有 DefaultIcon 时，Windows 会回退到 shell\open\command 里 exe 的内嵌图标。
  */
-const DEFAULT_RESTORE_MARK = `WriteRegStr SHELL_CONTEXT "Software\\Classes\\.md" "" "$R0"`;
-const BACKUP_KEY_MARK = `${FILE_ASSOC_MARK}_backup`;
-// 必须带 WriteRegStr 前缀：裸 `OpenWithProgids" "ProgID"` 在卸载清理行也会出现，
-// 那样「装时没登记、卸载行还在」会被误判成已登记。
-const OPEN_WITH_MARK = `WriteRegStr SHELL_CONTEXT "Software\\Classes\\.md\\OpenWithProgids" "${FILE_ASSOC_MARK}"`;
-const OPEN_WITH_CLEAN_MARK = `DeleteRegValue SHELL_CONTEXT "Software\\Classes\\.md\\OpenWithProgids" "${FILE_ASSOC_MARK}"`;
+const FILETYPE_ICONS = [
+  'code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback',
+  'css', 'json', 'yaml', 'js', 'py', 'java', 'c', 'web',
+];
+
+/** 图标在安装目录里的路径（DefaultIcon 写成 `<路径>,0`）。 */
+const filetypeIconPath = (name) => `$INSTDIR\\icons\\filetype\\${name}.ico,0`;
+/** bundle.resources 里对应的源路径。 */
+const filetypeIconResource = (name) => `icons/filetype/${name}.ico`;
 
 /**
- * 分类 ProgID：图片 / 文本代码 / 视频 / 音频各一个，DefaultIcon 指向 Windows 自带的
- * 文件类型图标（与 pngfile / cssfile / WMP11.AssocFile.* 的 DefaultIcon 同源），
- * 这样经「打开方式」设为默认后文件图标仍是系统默认样式，而不是 exe 内嵌的 icon.ico。
- * 为什么不能只靠 Applications\qingmiaoreader.exe：它按 exe 共用、只能放一个图标，
- * 不同文件类型无法区分（放文档图标会让图片也变成文档图标）。
+ * 分类 ProgID：通用类别（代码 / 配置 / 文本 / 图片 / 视频 / 音频）与带专属图标的语言
+ * （CSS / JSON / YAML / JS / Python / Java / C / 网页）各一个，DefaultIcon 指向随包图标，
+ * 并登记进各扩展名的 OpenWithProgids——用户从「打开方式」选轻瞄时，Windows 记录的默认
+ * ProgID 就是分类 ProgID，图标按类别显示。
+ * 约束：Applications\qingmiaoreader.exe 按 exe 共用、只能放一个图标，无法按文件类型区分。
  *
- * 扩展名必须与 ui/js/filetypes.js 的 IMAGE_EXTS / CODE_EXTS / VIDEO_EXTS / AUDIO_EXTS
- * 一致（test-artifact 有对照断言）。钩子要给每个扩展名写 OpenWithProgids 候选：
- * 只有登记了候选，用户从「打开方式」选轻瞄时 Windows 才会把默认程序记到分类 ProgID，
- * 而不是落到 Applications\qingmiaoreader.exe。md/markdown 仍用 Tauri 的
- * QingMiaoReader.Markdown（覆盖其 DefaultIcon 为文本图标，保持既有默认记录可用）。
+ * 扩展名集合必须与 ui/js/filetypes.js 的 CODE_LANG / IMAGE_EXTS / VIDEO_EXTS / AUDIO_EXTS
+ * 一致（test-artifact 有对照断言）。.md / .markdown 也是这里的普通一项：
+ * 不用 Tauri 的 fileAssociations（它会抢默认程序、DefaultIcon 写死成 exe）。
  */
 const CATEGORY_PROGIDS = [
   {
-    id: 'QingMiaoReader.Image', desc: '图片文件', icon: 'imageres.dll,-83',
-    exts: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'],
+    id: 'QingMiaoReader.Markdown', desc: 'Markdown 文档', icon: 'markdown',
+    exts: ['md', 'markdown'],
   },
   {
-    id: 'QingMiaoReader.Text', desc: '文本文件', icon: 'shell32.dll,-151',
+    id: 'QingMiaoReader.Code', desc: '代码文件', icon: 'code',
     exts: [
-      'py', 'js', 'mjs', 'cjs', 'ts', 'ps1', 'sh', 'bash', 'zsh', 'rs', 'go', 'java',
-      'c', 'h', 'cpp', 'cc', 'hpp', 'cs', 'rb', 'php', 'sql', 'kt', 'swift', 'lua', 'r', 'pl',
-      'diff', 'patch', 'json', 'yaml', 'yml', 'toml', 'ini', 'xml', 'wxml', 'html', 'htm',
-      'css', 'scss', 'less', 'wxss', 'txt', 'rst', 'log', 'env', 'mdx',
+      'ts', 'ps1', 'sh', 'bash', 'zsh', 'rs', 'go', 'cs', 'rb', 'php', 'sql',
+      'kt', 'swift', 'lua', 'r', 'pl', 'diff', 'patch',
     ],
   },
   {
-    id: 'QingMiaoReader.Video', desc: '视频文件', icon: 'wmploc.dll,-730',
+    id: 'QingMiaoReader.Config', desc: '配置与标记文件', icon: 'config',
+    exts: ['toml', 'ini', 'xml'],
+  },
+  {
+    id: 'QingMiaoReader.Text', desc: '纯文本文件', icon: 'text',
+    exts: ['txt', 'rst', 'log', 'env', 'mdx'],
+  },
+  {
+    id: 'QingMiaoReader.Image', desc: '图片文件', icon: 'image',
+    exts: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'],
+  },
+  {
+    id: 'QingMiaoReader.Video', desc: '视频文件', icon: 'video',
     exts: ['mp4', 'webm', 'ogv'],
   },
   {
-    id: 'QingMiaoReader.Audio', desc: '音频文件', icon: 'wmploc.dll,-732',
+    id: 'QingMiaoReader.Audio', desc: '音频文件', icon: 'audio',
     exts: ['mp3', 'm4a', 'wav', 'ogg', 'oga', 'flac'],
   },
+  {
+    id: 'QingMiaoReader.Css', desc: '样式表文件', icon: 'css',
+    exts: ['css', 'scss', 'less', 'wxss'],
+  },
+  {
+    id: 'QingMiaoReader.Json', desc: 'JSON 文件', icon: 'json',
+    exts: ['json'],
+  },
+  {
+    id: 'QingMiaoReader.Yaml', desc: 'YAML 文件', icon: 'yaml',
+    exts: ['yaml', 'yml'],
+  },
+  {
+    id: 'QingMiaoReader.Js', desc: 'JavaScript 文件', icon: 'js',
+    exts: ['js', 'mjs', 'cjs'],
+  },
+  {
+    id: 'QingMiaoReader.Py', desc: 'Python 文件', icon: 'py',
+    exts: ['py'],
+  },
+  {
+    id: 'QingMiaoReader.Java', desc: 'Java 文件', icon: 'java',
+    exts: ['java'],
+  },
+  {
+    id: 'QingMiaoReader.C', desc: 'C / C++ 文件', icon: 'c',
+    exts: ['c', 'h', 'cpp', 'cc', 'hpp'],
+  },
+  {
+    id: 'QingMiaoReader.Web', desc: '网页文件', icon: 'web',
+    exts: ['html', 'htm', 'wxml'],
+  },
 ];
-const TEXT_FILE_ICON = 'shell32.dll,-151';
-const MD_ICON_MARK = `WriteRegStr SHELL_CONTEXT "Software\\Classes\\${FILE_ASSOC_MARK}\\DefaultIcon" "" "$WINDIR\\System32\\${TEXT_FILE_ICON}"`;
-const catDefaultIconMark = (c) => `WriteRegStr SHELL_CONTEXT "Software\\Classes\\${c.id}\\DefaultIcon" "" "$WINDIR\\System32\\${c.icon}"`;
+
+const catDefaultIconMark = (c) => `WriteRegStr SHELL_CONTEXT "Software\\Classes\\${c.id}\\DefaultIcon" "" "${filetypeIconPath(c.icon)}"`;
 const catCommandMark = (c) => `WriteRegStr SHELL_CONTEXT "Software\\Classes\\${c.id}\\shell\\open\\command" "" '"$INSTDIR\\qingmiaoreader.exe" "%1"'`;
 const catOpenWithMark = (c, ext) => `WriteRegStr SHELL_CONTEXT "Software\\Classes\\.${ext}\\OpenWithProgids" "${c.id}" ""`;
 const catOpenWithCleanMark = (c, ext) => `DeleteRegValue SHELL_CONTEXT "Software\\Classes\\.${ext}\\OpenWithProgids" "${c.id}"`;
 const catKeyCleanMark = (c) => `DeleteRegKey SHELL_CONTEXT "Software\\Classes\\${c.id}"`;
+
+/**
+ * 兜底：未列入类别的新文件类型被交给轻瞄时，Windows 把默认程序记在按 exe 共用的
+ * Applications 键上，该键没有 DefaultIcon 就回落到 exe 内嵌的眼睛；给它一张通用文件图标。
+ */
+const FALLBACK_ICON_MARK = `WriteRegStr SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe\\DefaultIcon" "" "${filetypeIconPath('fallback')}"`;
+const FALLBACK_ICON_CLEAN_MARK = 'DeleteRegValue SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe\\DefaultIcon" ""';
+
+/**
+ * <ext>_auto_file 兜底：用户在「打开方式」里直接选 exe 时 Windows 自建的 ProgID，
+ * 只有打开命令、没有 DefaultIcon。宏按已知扩展名逐个直读（不枚举 Software\Classes：
+ * NSIS 的 EnumRegKey 每次调用都要重开父键，HKLM 下 5000+ 子键会让安装拖到十分钟量级），
+ * 只在命令指向本安装时补该扩展名所属类别的图标；HKCU 与 HKLM 都要读（per-machine 安装写 HKLM，
+ * 而 auto_file 常在 HKCU）。宏缺失或漏掉某个扩展名，那个类型就会回落成 exe 的眼睛。
+ * 调用标记带尾随换行：否则 `..._ICON c` 会被 `..._ICON css` 误匹配而漏检。
+ */
+const AUTOFILE_ICON_BY_EXT = [
+  ...CATEGORY_PROGIDS.flatMap((c) => c.exts.map((e) => [e, c.icon])),
+];
+const AUTOFILE_EXTS = AUTOFILE_ICON_BY_EXT.map(([e]) => e);
+const AUTOFILE_ICON_MACRO_MARK = '!macro QM_AUTOFILE_ICON ';
+const AUTOFILE_CLEAN_MACRO_MARK = '!macro QM_AUTOFILE_CLEAN ';
+/** 宏体写入的图标路径：<ext>_auto_file 按扩展名所属类别取图标，不是统一 fallback。 */
+const AUTOFILE_ICON_BODY_MARK = '$INSTDIR\\icons\\filetype\\${ICON}.ico,0';
+/** 旧版本统一写 fallback.ico；卸载必须一并清掉，否则升级后留下指向已删文件的值。 */
+const AUTOFILE_CLEAN_LEGACY_MARK = '${OrIf} $R5 == "$INSTDIR\\icons\\filetype\\fallback.ico,0"';
+const AUTOFILE_ICON_CALL_MARKS = AUTOFILE_ICON_BY_EXT.map(([e, i]) => `!insertmacro QM_AUTOFILE_ICON ${e} ${i}\n`);
+const AUTOFILE_CLEAN_CALL_MARKS = AUTOFILE_ICON_BY_EXT.map(([e, i]) => `!insertmacro QM_AUTOFILE_CLEAN ${e} ${i}\n`);
 
 /**
  * 第三方声明必须覆盖的几件事。缺任何一条，说明文件在但在「说空话」：
@@ -137,7 +191,7 @@ const NOTICES_REQUIRED = [
 /**
  * @font-face 的 font-family 不得使用这些名字：包内字体是子集化的修改版，
  * 而上游声明了 OFL 保留字体名（LXGW WenKai 声明 '霞鹜'/'LXGW'，Source Han Serif
- * 声明 'Source'）。修改版沿用保留名会让授权直接终止，且用户会以为这是原版字体。
+ * 声明 'Source'），修改版沿用保留名会让授权直接终止。
  * 注意 local() 探测不在此列——那是使用用户自己安装的原版，不是再分发。
  */
 const RESERVED_FONT_NAMES = ['LXGW WenKai', '霞鹜文楷', '霞鶩文楷', 'Source Han Serif', '思源宋体'];
@@ -155,15 +209,13 @@ function fontFaceFamilies(cssText) {
 
 /**
  * `ui/` 顶层允许出现的条目。Tauri 的 `frontendDist: "../ui"` 会把整个目录嵌进程序，
- * 所以**任何放进 ui/ 的文件都会跟着装进用户电脑**——包括误粘进来的第三方源码。
+ * 任何放进 ui/ 的文件都会装进用户电脑。
  *
- * 起因：曾有一个 ComfyUI 的 `server.py`（1224 行，GPL-3.0）被误粘进 `ui/`，
- * 与本项目的 PolyForm Noncommercial 是实打实的许可冲突，而打包期没有任何检查能发现它。
+ * 踩坑：曾有一个 ComfyUI 的 `server.py`（1224 行，GPL-3.0）被误粘进 `ui/`，
+ * 与本项目的 PolyForm Noncommercial 是许可冲突，而打包期没有任何检查能发现它。
  *
- * 白名单刻意只列「已知的入口文件与目录」而不是「已知文件类型」：
- * 按扩展名放行挡不住 `.py` / `.rs` 这类源码，而它们恰恰是许可风险最高的一类。
- * 新增前端文件时必须同步这里——这是闸门的代价，也是它的作用：
- * 逼人确认「这个文件确实该装进用户电脑」。
+ * 白名单只列「已知的入口文件与目录」而不是「已知文件类型」：按扩展名放行挡不住
+ * `.py` / `.rs` 这类源码。新增前端文件时必须同步这里。
  */
 const UI_ALLOWED = ['index.html', 'traymenu.html', 'traymenu.js', 'styles.css', 'fonts', 'js', 'vendor'];
 
@@ -179,6 +231,7 @@ const UI_ALLOWED = ['index.html', 'traymenu.html', 'traymenu.js', 'styles.css', 
  * @param {string|null} input.langText    src-tauri/nsis/SimpChinese.nsh 内容；安装界面显示名在这里覆盖
  * @param {string|null} input.noticesText THIRD-PARTY-NOTICES.txt 内容；null 表示文件不存在
  * @param {string[]|null} input.resources tauri.conf.json 的 bundle.resources；null 表示读不到
+ * @param {string[]|null} input.filetypeIcons src-tauri/icons/filetype/ 下实际存在的 .ico 文件名；null 表示目录读不到
  * @param {string|null} input.cssText     ui/styles.css 内容；null 表示读不到
  * @param {boolean[]|null} input.acceleratorKeys [主配置, dev 配置] 各自的
  *        app.windows[0].browserAcceleratorKeys；null 表示配置读不到，undefined 元素表示漏写
@@ -189,7 +242,7 @@ function checkArtifacts(input) {
   const {
     version, files = [], sizeMB = null, fileVersion = null,
     nsiText = null, hookText = null, langText = null, noticesText = null, resources = null,
-    cssText = null, acceleratorKeys = null, uiEntries = null,
+    cssText = null, acceleratorKeys = null, uiEntries = null, filetypeIcons = null,
   } = input;
   const errors = [];
   const warnings = [];
@@ -267,59 +320,35 @@ function checkArtifacts(input) {
         + '或 installer.nsi 未 !include 它：卸载时不会清除应用数据');
     }
 
-    // 5) 文件关联：配置写了 fileAssociations 不代表它进了安装脚本——
-    //    模板变更、扩展名拼错都会让「双击 .md 用本应用打开」静默失效，
-    //    而这类失效在开发机上完全看不出来（得装一遍才暴露）。
-    if (nsiText.includes(FILE_ASSOC_MARK)) {
-      notes.push('文件关联已写入安装脚本');
-    } else {
-      errors.push(
-        `installer.nsi 中未找到文件关联 ProgID（${FILE_ASSOC_MARK}），双击 .md 不会用本应用打开`
-      );
-    }
-
-    // 5b) 安装钩子必须定义 POSTINSTALL 宏：恢复 .md 默认关联与「打开方式」候选登记
-    //     都在这里；缺了宏体，APP_ASSOCIATE 的抢默认行为不会被撤销。
+    // 5) 安装钩子必须定义 POSTINSTALL 宏：分类 ProgID、候选登记与图标都在这里写。
     if (!hookText.includes(POSTINSTALL_HOOK_MARK)) {
       errors.push(
-        '安装钩子源文件中未定义 !macro NSIS_HOOK_POSTINSTALL：恢复 .md 默认关联与「打开方式」候选登记不会执行'
+        '安装钩子源文件中未定义 !macro NSIS_HOOK_POSTINSTALL：分类 ProgID 与「打开方式」候选登记不会执行'
       );
     } else {
-      notes.push('安装钩子已定义 NSIS_HOOK_POSTINSTALL（恢复 .md 默认关联与「打开方式」候选登记）');
+      notes.push('安装钩子已定义 NSIS_HOOK_POSTINSTALL（分类 ProgID 与「打开方式」候选登记）');
     }
 
-    // 5c) 「不抢默认程序」：APP_ASSOCIATE 会把 .md 默认值改成 QingMiaoReader（静默接管
-    //     从没选过默认程序的机器），且它不写 OpenWithProgids。钩子必须把默认值写回、
-    //     登记候选、卸载时清理候选。这三条在正常开发中完全看不出来——装一遍、刚好
-    //     用户选过默认程序，也会误以为行为正确，因此静态钉死。
-    if (hookText.includes(BACKUP_KEY_MARK) && hookText.includes(DEFAULT_RESTORE_MARK)) {
-      notes.push('安装钩子已把 .md 默认关联写回原值（不静默接管默认程序）');
-    } else {
-      errors.push('安装钩子未恢复 .md 默认关联：会从没选过默认程序的机器抢走 .md');
-    }
-
-    if (hookText.includes(OPEN_WITH_MARK)) {
-      notes.push('QingMiaoReader 已登记为「打开方式」候选（默认程序仍由用户选择）');
-    } else {
-      errors.push(
-        `安装钩子未写 ${OPEN_WITH_MARK}：QingMiaoReader 不会出现在「打开方式」列表，用户无法主动选它`
-      );
-    }
-
-    if (hookText.includes(OPEN_WITH_CLEAN_MARK)) {
-      notes.push('卸载钩子会清理「打开方式」候选，不留幽灵项');
-    } else {
-      errors.push('卸载钩子未删除 OpenWithProgids 候选：卸载后「打开方式」里留幽灵项');
-    }
-
-    // 5d) 分类 ProgID：DefaultIcon 用系统自带文件图标 + 每个扩展名登记「打开方式」候选 + 卸载清理。
+    // 5b) 分类 ProgID：DefaultIcon 指向随包图标 + 每个扩展名登记「打开方式」候选 + 卸载清理
+    //     + 未知类型兜底图标。
     //     缺任何一环，用户从「打开方式」选轻瞄后记录的仍是按 exe 共用的 Applications ProgID，
     //     图标回退 icon.ico；或卸载后留下指向不存在 ProgID 的候选。
     {
       const missing = [];
-      if (!hookText.includes(MD_ICON_MARK)) missing.push('.md 默认图标覆盖');
+      if (!hookText.includes(FALLBACK_ICON_MARK)) missing.push('Applications 兜底图标');
+      if (!hookText.includes(FALLBACK_ICON_CLEAN_MARK)) missing.push('Applications 兜底图标清理');
+      if (!hookText.includes(AUTOFILE_ICON_MACRO_MARK)) missing.push('auto_file 兜底宏');
+      if (!hookText.includes(AUTOFILE_CLEAN_MACRO_MARK)) missing.push('auto_file 兜底清理宏');
+      if (!hookText.includes(AUTOFILE_ICON_BODY_MARK)) missing.push('auto_file 类别图标写入');
+      if (!hookText.includes(AUTOFILE_CLEAN_LEGACY_MARK)) missing.push('auto_file 旧兜底图标清理');
+      AUTOFILE_ICON_CALL_MARKS.forEach((m, i) => {
+        if (!hookText.includes(m)) missing.push(`auto_file 图标调用（${AUTOFILE_EXTS[i]}）`);
+      });
+      AUTOFILE_CLEAN_CALL_MARKS.forEach((m, i) => {
+        if (!hookText.includes(m)) missing.push(`auto_file 图标清理调用（${AUTOFILE_EXTS[i]}）`);
+      });
       for (const c of CATEGORY_PROGIDS) {
-        if (!hookText.includes(catDefaultIconMark(c))) missing.push(`${c.id} 系统图标`);
+        if (!hookText.includes(catDefaultIconMark(c))) missing.push(`${c.id} 图标`);
         if (!hookText.includes(catCommandMark(c))) missing.push(`${c.id} 打开命令`);
         if (!hookText.includes(catKeyCleanMark(c))) missing.push(`${c.id} 卸载清理`);
         for (const ext of c.exts) {
@@ -329,11 +358,11 @@ function checkArtifacts(input) {
       }
       if (missing.length) {
         errors.push(
-          `分类 ProgID 配置不完整（缺 ${missing.length} 项：${missing.slice(0, 6).join('、')}${missing.length > 6 ? ' 等' : ''}）：`
-          + '文件关联会回退到按 exe 共用的 Applications\\qingmiaoreader.exe，文件图标变成程序图标 icon.ico'
+          `文件类型图标配置不完整（缺 ${missing.length} 项：${missing.slice(0, 6).join('、')}${missing.length > 6 ? ' 等' : ''}）：`
+          + '部分类型会回退到 exe 内嵌图标（眼睛），或卸载后留下指向不存在 ProgID 的候选'
         );
       } else {
-        notes.push('分类 ProgID（图片 / 文本代码 / 视频 / 音频）使用系统默认文件图标，并登记「打开方式」候选与卸载清理');
+        notes.push('分类 ProgID 使用随包文件类型图标，并登记「打开方式」候选、兜底图标与卸载清理');
       }
     }
 
@@ -369,6 +398,34 @@ function checkArtifacts(input) {
     errors.push(`tauri.conf.json 的 bundle.resources 未包含 ${NOTICES_FILE}`);
   } else {
     notes.push('bundle.resources 已声明第三方许可声明');
+  }
+
+  // 7b) 文件类型图标必须真的随包：钩子的 DefaultIcon 指向 $INSTDIR\icons\filetype\<名>.ico，
+  //     缺文件或没进包时安装后才会暴露。三处都要对：磁盘上有文件、
+  //     bundle.resources 声明了、生成的 installer.nsi 里有 File 指令。
+  {
+    const names = FILETYPE_ICONS.map((n) => `${n}.ico`);
+    const missingOnDisk = filetypeIcons === null
+      ? null
+      : names.filter((n) => !filetypeIcons.includes(n));
+    const missingInConf = resources === null
+      ? null
+      : FILETYPE_ICONS.filter((n) => !resources.includes(filetypeIconResource(n)));
+    // Tauri 生成的 File 指令里源路径用反斜杠，统一成正斜杠再比对
+    const nsiFlat = nsiText === null ? null : nsiText.replace(/\\/g, '/');
+    const missingInNsi = nsiFlat === null
+      ? null
+      : FILETYPE_ICONS.filter((n) => !nsiFlat.includes(filetypeIconResource(n)));
+    const problems = [];
+    if (missingOnDisk === null) warnings.push('读不到 src-tauri/icons/filetype/，跳过图标文件存在性校验');
+    else if (missingOnDisk.length) problems.push(`磁盘缺少 ${missingOnDisk.join('、')}`);
+    if (missingInConf && missingInConf.length) problems.push(`bundle.resources 未声明 ${missingInConf.map(filetypeIconResource).join('、')}`);
+    if (missingInNsi && missingInNsi.length) problems.push(`installer.nsi 中没有 ${missingInNsi.map(filetypeIconResource).join('、')} 的 File 指令`);
+    if (problems.length) {
+      errors.push(`文件类型图标未随包（${problems.join('；')}）：安装后这些类型的图标会回退成 exe 内嵌的眼睛图标`);
+    } else if (missingOnDisk && missingInConf && missingInNsi) {
+      notes.push(`${names.length} 个文件类型图标已随包（${names.join(' / ')}）`);
+    }
   }
 
   // 8) 声明文件本体：存在且在说该说的事。文件被清空、只留标题、漏抄某份全文，
@@ -444,11 +501,15 @@ function checkArtifacts(input) {
 
 module.exports = {
   checkArtifacts, fontFaceFamilies,
-  MIN_SIZE_MB, FILE_ASSOC_MARK, NOTICES_FILE,
+  MIN_SIZE_MB, NOTICES_FILE,
   POSTINSTALL_HOOK_MARK, PREUNINSTALL_HOOK_MARK,
   UNINSTALL_HOOK_MARK, UNINSTALL_GUARD_CLEAR_MARK, UNINSTALL_GUARD_INPLACE_MARK, UNINSTALL_GUARD_UPDATE_MARK, UNINSTALL_GUARD_EXEDIR_MARK,
-  DEFAULT_RESTORE_MARK, BACKUP_KEY_MARK, OPEN_WITH_MARK, OPEN_WITH_CLEAN_MARK,
-  CATEGORY_PROGIDS, TEXT_FILE_ICON, MD_ICON_MARK,
+  CATEGORY_PROGIDS, FILETYPE_ICONS,
+  FALLBACK_ICON_MARK, FALLBACK_ICON_CLEAN_MARK,
+  AUTOFILE_ICON_MACRO_MARK, AUTOFILE_CLEAN_MACRO_MARK,
+  AUTOFILE_ICON_BODY_MARK, AUTOFILE_CLEAN_LEGACY_MARK, AUTOFILE_ICON_BY_EXT,
+  AUTOFILE_ICON_CALL_MARKS, AUTOFILE_CLEAN_CALL_MARKS, AUTOFILE_EXTS,
+  filetypeIconPath, filetypeIconResource,
   catDefaultIconMark, catCommandMark, catOpenWithMark, catOpenWithCleanMark, catKeyCleanMark,
   INSTALLER_DISPLAY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
   RESERVED_FONT_NAMES, UI_ALLOWED,
