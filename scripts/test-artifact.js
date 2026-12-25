@@ -221,6 +221,22 @@ for (const m of [...AUTOFILE_ICON_CALL_MARKS, ...AUTOFILE_CLEAN_CALL_MARKS]) {
   eq(r.errors.length, 1, `auto_file 兜底漏调 ${m.trim().split(' ').pop()} → 1 条错误`);
 }
 
+// Windows 检出（core.autocrlf）读到的文本是 CRLF：标记按 LF 编写，判定层读入前要归一化，
+// 否则真实的钩子文件会被判成缺 134 项调用（dist 在 Windows 检出的工作区上直接中止）。
+{
+  const crlf = (s) => s.replace(/\n/g, '\r\n');
+  const b = base();
+  r = checkArtifacts({
+    ...b,
+    hookText: crlf(b.hookText),
+    nsiText: crlf(b.nsiText),
+    langText: crlf(b.langText),
+    noticesText: crlf(b.noticesText),
+    cssText: crlf(b.cssText),
+  });
+  eq(r.errors, [], 'CRLF 换行的钩子 / 安装脚本不误报（Windows 检出）');
+}
+
 // 分类 ProgID 缺图标（或打开命令）→ 关联后回退 exe 图标
 for (const c of CATEGORY_PROGIDS) {
   r = checkArtifacts(base({ hookText: HOOK_OK.replace(catDefaultIconMark(c), 'SOMETHING_ELSE') }));

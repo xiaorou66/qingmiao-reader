@@ -245,9 +245,18 @@ const UI_ALLOWED = ['index.html', 'traymenu.html', 'traymenu.js', 'styles.css', 
 function checkArtifacts(input) {
   const {
     version, files = [], sizeMB = null, fileVersion = null,
-    nsiText = null, hookText = null, langText = null, noticesText = null, resources = null,
-    cssText = null, acceleratorKeys = null, uiEntries = null, filetypeIcons = null,
+    nsiText: nsiRaw = null, hookText: hookRaw = null, langText: langRaw = null,
+    noticesText: noticesRaw = null, resources = null,
+    cssText: cssRaw = null, acceleratorKeys = null, uiEntries = null, filetypeIcons = null,
   } = input;
+  // Windows 检出（core.autocrlf）读到的文本是 CRLF，而标记按 LF 编写且部分带尾随换行
+  // （如 AUTOFILE_ICON_CALL_MARKS），不归一化就会把整套钩子判成缺调用（dist 在 Windows 必挂）。
+  const lf = (s) => (typeof s === 'string' ? s.replace(/\r\n?/g, '\n') : s);
+  const nsiText = lf(nsiRaw);
+  const hookText = lf(hookRaw);
+  const langText = lf(langRaw);
+  const noticesText = lf(noticesRaw);
+  const cssText = lf(cssRaw);
   const errors = [];
   const warnings = [];
   const notes = [];
