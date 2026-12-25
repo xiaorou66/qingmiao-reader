@@ -28,11 +28,30 @@
       <symbol id="i-tree-collapsed" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8 4v16" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
       <symbol id="i-outline" viewBox="0 0 24 24"><path d="M4 6h16M8 12h12M8 18h12" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/><circle cx="4.5" cy="12" r="1.2" fill="currentColor"/><circle cx="4.5" cy="18" r="1.2" fill="currentColor"/></symbol>
       <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
-      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v4h-4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <!-- 刷新（顶栏文件刷新与左侧目录刷新共用）：弧线 r=8 从右下 30° 起、顺时针 270° 收在 300°；箭头为实心三角，
+           轴线精确对齐弧末端切线方向（角括号箭头在 16/18px 下会与弧端错位发糊）；整体 translate(1.1,0.7) 视觉居中；线宽 2.4。
+           箭头按 1.4 倍放大（底宽 6.4→9、长 4→5.6，底边往前挪 0.05 防压进圆环），18px 下箭头更醒目；
+           放大后顶点 (17.42,0.72)+translate y 0.7=1.42，离上边仍有余量不裁切 -->
+      <symbol id="i-refresh" viewBox="0 0 24 24"><g transform="translate(1.1 0.7)"><path d="M18.93 16A8 8 0 1 1 16 5.07" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M19.637 7.17L12.937 8.475L17.417 0.715Z" fill="currentColor" stroke="currentColor" stroke-width=".8" stroke-linejoin="round"/></g></symbol>
       <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-1.4-1.2-2-1.2-3.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-3.9-4-7-9-7z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/><circle cx="8" cy="11" r="1.3" fill="currentColor"/><circle cx="12" cy="8" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="2.5" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.2 5.2l2.6 2.6M16.2 16.2l2.6 2.6M5.2 18.8l2.6-2.6M16.2 7.8l2.6-2.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" fill="none"/></symbol>
+      <symbol id="i-chevron-l" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-chevron-r" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <!-- 标签栏滚动箭头专用细一档（线宽 2.8）；chevron-l / chevron-r 留给 PDF 工具条翻页按钮 -->
+      <symbol id="i-chevron-l-thin" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-chevron-r-thin" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-fit-width" viewBox="0 0 24 24"><path d="M3 11V4.5A1.5 1.5 0 0 1 4.5 3h15A1.5 1.5 0 0 1 21 4.5V11M3 17.5h18M7 13.5L3 17.5l4 4M17 13.5l4 4-4 4" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-actual" viewBox="0 0 24 24"><path d="M4.1 9.4L5.7 7.6V16.8M18.1 9.4L19.7 7.6V16.8" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="10.3" r="1.55" fill="currentColor"/><circle cx="12" cy="14.4" r="1.55" fill="currentColor"/></symbol>
+      <symbol id="i-restore" viewBox="0 0 24 24"><path d="M2.7 9.1V4.9A2.2 2.2 0 0 1 4.9 2.7h4.2M14.9 2.7h4.2a2.2 2.2 0 0 1 2.2 2.2v4.2M2.7 14.9v4.2a2.2 2.2 0 0 0 2.2 2.2h4.2M14.9 21.3h4.2a2.2 2.2 0 0 0 2.2-2.2v-4.2" stroke="currentColor" stroke-width="2.0" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="7.8" y="7.8" width="8.4" height="8.4" rx="2" stroke="currentColor" stroke-width="2.8" fill="none"/></symbol>
+      <symbol id="i-first" viewBox="0 0 24 24"><path d="M5 5v14M18.5 5l-7 7 7 7" stroke="currentColor" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-last" viewBox="0 0 24 24"><path d="M19 5v14M5.5 5l7 7-7 7" stroke="currentColor" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-thumbs-nav" viewBox="0 0 24 24"><rect x="2" y="3.1" width="7.4" height="4.6" rx="1.5" fill="currentColor"/><rect x="2" y="9.7" width="7.4" height="4.6" rx="1.5" fill="currentColor"/><rect x="2" y="16.3" width="7.4" height="4.6" rx="1.5" fill="currentColor"/><path d="M15.85 3.85H18.75V14.15H21.45L17.3 20.15L13.15 14.15H15.85Z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
       <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <!-- 回到顶部专用的粗胖上箭头（与细箭头 i-chevron 分开，免得影响标签滚动 / 树折叠图标） -->
+      <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="M4.8 15.5L12 8.5l7.2 7" stroke="currentColor" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-go" viewBox="0 0 24 24"><path d="M4 12h14M13 7l5 5-5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7.3 3h6.9l4.5 4v12q0 2-2 2H7.3q-2 0-2-2V5q0-2 2-2z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M14.2 3v4h4.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" stroke-width="2" fill="none"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -121,10 +140,10 @@
       <main id="main">
         <div id="tabs" role="tablist" hidden></div>
         <button id="tab-l" class="tab-scroll tab-scroll-l" type="button" title="向左滚动标签" aria-label="向左滚动标签" hidden>
-          <svg class="ico"><use href="#i-chevron"/></svg>
+          <svg class="ico"><use href="#i-chevron-l-thin"/></svg>
         </button>
         <button id="tab-r" class="tab-scroll tab-scroll-r" type="button" title="向右滚动标签" aria-label="向右滚动标签" hidden>
-          <svg class="ico"><use href="#i-chevron"/></svg>
+          <svg class="ico"><use href="#i-chevron-r-thin"/></svg>
         </button>
         <div id="netbar" class="bar" hidden></div>
         <div id="errbar" class="bar bar-err" hidden></div>
@@ -156,8 +175,10 @@
             <div id="imgview" class="imgview" hidden></div>
             <!-- 音视频查看器：与 #imgview 同构，只挂原生播放器控件，不参与文档滚动/缩放。 -->
             <div id="mediaview" class="mediaview" hidden></div>
+            <!-- PDF 查看器：与 #imgview / #mediaview 同构，独立容器；内部自己管滚动与缩放。 -->
+            <div id="pdfview" class="pdfview" hidden></div>
             <button id="back-top" class="back-top" type="button" title="回到文件顶部" aria-label="回到文件顶部">
-              <svg class="ico"><use href="#i-chevron"/></svg>
+              <svg class="ico"><use href="#i-chevron-up"/></svg>
             </button>
           </div>
           <aside id="outline" hidden></aside>

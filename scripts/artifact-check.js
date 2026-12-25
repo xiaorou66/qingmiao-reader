@@ -53,7 +53,7 @@ const PREUNINSTALL_HOOK_MARK = '!macro NSIS_HOOK_PREUNINSTALL';
  */
 const FILETYPE_ICONS = [
   'code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback',
-  'css', 'json', 'yaml', 'js', 'py', 'java', 'c', 'web',
+  'css', 'json', 'yaml', 'js', 'py', 'java', 'c', 'web', 'pdf',
 ];
 
 /** 图标在安装目录里的路径（DefaultIcon 写成 `<路径>,0`）。 */
@@ -62,8 +62,8 @@ const filetypeIconPath = (name) => `$INSTDIR\\icons\\filetype\\${name}.ico,0`;
 const filetypeIconResource = (name) => `icons/filetype/${name}.ico`;
 
 /**
- * 分类 ProgID：通用类别（代码 / 配置 / 文本 / 图片 / 视频 / 音频）与带专属图标的语言
- * （CSS / JSON / YAML / JS / Python / Java / C / 网页）各一个，DefaultIcon 指向随包图标，
+ * 分类 ProgID：通用类别（代码 / 配置 / 文本 / 图片 / 视频 / 音频）与带专属图标的类型
+ * （CSS / JSON / YAML / JS / Python / Java / C / 网页 / PDF）各一个，DefaultIcon 指向随包图标，
  * 并登记进各扩展名的 OpenWithProgids——用户从「打开方式」选轻瞄时，Windows 记录的默认
  * ProgID 就是分类 ProgID，图标按类别显示。
  * 约束：Applications\qingmiaoreader.exe 按 exe 共用、只能放一个图标，无法按文件类型区分。
@@ -135,6 +135,10 @@ const CATEGORY_PROGIDS = [
   {
     id: 'QingMiaoReader.Web', desc: '网页文件', icon: 'web',
     exts: ['html', 'htm', 'wxml'],
+  },
+  {
+    id: 'QingMiaoReader.Pdf', desc: 'PDF 文档', icon: 'pdf',
+    exts: ['pdf'],
   },
 ];
 

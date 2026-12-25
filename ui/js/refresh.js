@@ -8,9 +8,9 @@ import { fileStat, readText, errText, errKind, encodingNote } from './ipc.js';
 import { captureDetails } from './render.js';
 import { closeSearch } from './search.js';
 import { captureAnchor, applyAnchor } from './position.js';
-import { adoptRenamedTab, findTab, renderDoc, renderImageTab, renderMediaTab } from './tabs.js';
+import { adoptRenamedTab, findTab, renderDoc, renderImageTab, renderMediaTab, renderPdfTab } from './tabs.js';
 import { loadHelpDoc } from './help.js';
-import { isImage, isMedia } from './filetypes.js';
+import { isImage, isMedia, isPdf } from './filetypes.js';
 import { isMediaPlaying } from './mediaview.js';
 import { $, showErrBar, hideErrBar, toast } from './dom.js';
 import { swallow } from './log.js';
@@ -49,7 +49,7 @@ export function syncRefreshBtn() {
  * 读取失败时保留旧 DOM，只显示错误条，不白屏。
  *
  * @param {boolean} force  跳过 mtime 比对，强制重读
- * @param {boolean} manual 是否用户手动触发（顶栏按钮 / F5 / 错误条重试）。
+ * @param {boolean} manual 是否用户手动触发（顶栏按钮 / F5）。
  *                         只有手动才弹 toast——focus、文件监听这些自动触发不能弹，否则切个窗口就刷屏。
  */
 export async function refreshActive(force = false, manual = false) {
@@ -115,7 +115,7 @@ async function doRefresh(force, manual) {
       if (adopted === 'reloaded') return doRefresh(force, manual);
     }
     tab.missing = true;
-    showErrBar(`文件已不可读：${errText(e)}`, () => { refreshActive(true, true); });
+    showErrBar(`文件已不可读：${errText(e)}`);
     notify();
     if (manual) toast('刷新失败：' + errText(e), 'warn', 3500);
     return false;
@@ -152,6 +152,18 @@ async function doRefresh(force, manual) {
     return true;
   }
 
+  // PDF 标签：同样只更新 stat 后重挂查看器（PDF.js 换新字节重新解析，不走 readText）。
+  if (isPdf(tab.path)) {
+    tab.stat = { size: stat.size, mtime: stat.mtime };
+    tab.missing = false;
+    hideErrBar();
+    closeSearch();
+    if (!await renderPdfTab(tab)) return false;
+    notify();
+    if (manual) toast('已刷新', 'ok');
+    return true;
+  }
+
   let payload;
   let note = '';
   try {
@@ -160,7 +172,7 @@ async function doRefresh(force, manual) {
     note = encodingNote(payload.encoding);
     if (note && !manual) toast(note);
   } catch (e) {
-    showErrBar(`重新读取失败：${errText(e)}`, () => { refreshActive(true, true); });
+    showErrBar(`重新读取失败：${errText(e)}`);
     if (manual) toast('刷新失败：' + errText(e), 'warn', 3500);
     return false;
   }

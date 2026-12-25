@@ -155,7 +155,7 @@ export function officeDialog(path) {
   const name = baseName(path);
   return confirmDialog(`「${name}」是${label}，建议用 WPS Office 或 Microsoft Office 查看。`, {
     okText: '知道了',
-    subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频，不解析 Word / Excel / PPT / PDF 的版式、字体和表格。',
+    subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频，不解析 Word / Excel / PPT 的版式、字体和表格。',
   });
 }
 
@@ -228,25 +228,24 @@ export function promptDialog(text, opts = {}) {
   });
 }
 
-/* ── 文档区错误条（读取失败时用，不白屏） ───────────────── */
-let errRetry = null;
-export function showErrBar(msg, onRetry) {
+/* ── 文档区错误条（读取失败时用，不白屏）：只提供关闭按钮 ───────────────── */
+export function showErrBar(msg) {
   const b = $('#errbar');
   if (!b) return;
-  errRetry = onRetry || null;
   b.innerHTML = `${icon('warn', 'ico bar-ico')}<span class="bar-text">${esc(msg)}</span>` +
-    (errRetry ? '<button class="bar-btn" data-err="retry">重试</button>' : '');
+    `<button class="bar-btn bar-close" data-err="close" title="关闭" aria-label="关闭">${icon('close')}</button>`;
   b.hidden = false;
   b.onclick = (e) => {
-    if (e.target.closest('[data-err="retry"]') && errRetry) errRetry();
+    if (e.target.closest('[data-err="close"]')) hideErrBar();
   };
 }
 
 export function hideErrBar() {
   const b = $('#errbar');
-  if (!b) return;
+  // 错误条平时就是 hidden 且内容为空（index.html 初始状态 + 上次 hide 清过），
+  // 每次切标签都会走到这里，已收起时直接返回，不做任何 DOM 写入。
+  if (!b || b.hidden) return;
   b.hidden = true;
   b.innerHTML = '';
   b.onclick = null;
-  errRetry = null;
 }

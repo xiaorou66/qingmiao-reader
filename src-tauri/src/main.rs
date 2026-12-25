@@ -211,17 +211,21 @@ fn is_code(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 启动参数能否直接打开：目录、Markdown 文档、代码 / 配置 / 纯文本、图片、本地音视频。
+/// 启动参数能否直接打开：目录、Markdown 文档、代码 / 配置 / 纯文本、图片、本地音视频、PDF。
 ///
-/// 图片复用 `mime_of` 判定、音视频复用 `media_mime_of` 判定，而不是另列一张表——
-/// 这两张表分别是图片 / 媒体类型的唯一事实源（`image_src` / `read_image` 与
-/// `media_src` / `read_media` 都按它们准入），另列一份必然与它们分叉，
+/// 图片复用 `mime_of` 判定、音视频复用 `media_mime_of` 判定、PDF 复用 `pdf_mime_of` 判定，
+/// 而不是另列一张表——这几张表分别是图片 / 媒体 / PDF 类型的唯一事实源（`image_src` /
+/// `read_image`、`media_src` / `read_media`、`read_pdf` 都按它们准入），另列一份必然与它们分叉，
 /// 分叉的表现是「命令行能打开、点开却报不支持」。
 ///
-/// 注意这只影响**命令行 / 第二实例转发**。系统双击图片 / 音视频仍走系统默认程序：
+/// 注意这只影响**命令行 / 第二实例转发**。系统双击图片 / 音视频 / PDF 仍走系统默认程序：
 /// 文件关联（tauri.conf.json）没有登记这些扩展名，它们不该被本应用抢走。
 fn is_openable_arg(path: &Path) -> bool {
-    is_md(path) || is_code(path) || mime_of(path).is_some() || media_mime_of(path).is_some()
+    is_md(path)
+        || is_code(path)
+        || mime_of(path).is_some()
+        || media_mime_of(path).is_some()
+        || pdf_mime_of(path).is_some()
 }
 
 /// 递归扫描。返回 true 表示应停止（达到上限，或被新一次扫描取代）。
@@ -932,6 +936,49 @@ fn read_image_blocking(req: PathReq) -> Result<String, CmdError> {
     let bytes = read_bytes(&path, "image", "read_image")?;
     logger::debug("image", format!("read_image path={} size={}", path.display(), bytes.len()));
     Ok(format!("data:{};base64,{}", mime, base64(&bytes)))
+}
+
+// ── 2.3c read_pdf ──────────────────────────────────────────
+//
+// PDF 由前端 PDF.js 渲染，后端只负责「校验 + 读字节」，返回裸字节（ArrayBuffer）而不是
+// base64：50MB PDF 转 base64 是 67MB 字符串，JS 侧按 2 字节/字符再翻一倍，峰值太浪费内存。
+// 不另开协议通道：PDF.js 走 fetch 读 URL 会受 CSP connect-src 约束，且每次 Range 请求
+// 都要整段读入内存再返回；一次性读入 50MB 内文件更简单、可控。
+
+/// 单个 PDF 上限 50MB（与 read_text 的 50MB 对齐）
+const MAX_PDF: u64 = 50 * 1024 * 1024;
+
+/// PDF 扩展名白名单；仅供 `read_pdf` 准入与启动参数判定复用。
+fn pdf_mime_of(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if ext == "pdf" {
+        Some("application/pdf")
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+async fn read_pdf(req: PathReq) -> Result<tauri::ipc::Response, CmdError> {
+    blocking(move || read_pdf_blocking(req)).await
+}
+
+fn read_pdf_blocking(req: PathReq) -> Result<tauri::ipc::Response, CmdError> {
+    let path = abs_path(&req.path)?;
+    let (meta, _) = admit_typed(
+        &path,
+        "pdf",
+        "read_pdf",
+        MAX_PDF,
+        "50MB",
+        "PDF 文件",
+        "unsupported_pdf",
+        "PDF",
+        pdf_mime_of,
+    )?;
+    let bytes = read_bytes(&path, "pdf", "read_pdf")?;
+    logger::debug("pdf", format!("read_pdf path={} size={}", path.display(), meta.len()));
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 // ── 2.4 file_stat ───────────────────────────────────────────
@@ -1777,6 +1824,7 @@ fn main() {
             read_text,
             read_image,
             image_src,
+            read_pdf,
             media_src,
             read_media,
             file_stat,

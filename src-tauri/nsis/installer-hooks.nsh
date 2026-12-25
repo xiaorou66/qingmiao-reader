@@ -9,7 +9,7 @@ LangString ^FontSize 0 "10"
 ;
 ; 默认程序由用户自己选，轻瞄只登记为「打开方式」候选；设为默认后文件图标按类别显示。
 ;
-; 随包附带 16 个类别图标（scripts/make-filetype-icons.js 生成，装到
+; 随包附带 17 个类别图标（scripts/make-filetype-icons.js 生成，装到
 ; $INSTDIR\icons\filetype\），每个 ProgID 的 DefaultIcon 指向其中一张；
 ; fallback.ico 给未列入类别的新类型兜底。
 ; 注意：ProgID 没有 DefaultIcon 时，Windows 会回退到 shell\open\command 里 exe 的内嵌图标。
@@ -32,7 +32,7 @@ LangString ^FontSize 0 "10"
 ; 用户在「打开方式」里直接选 exe 时，Windows 自建 <ext>_auto_file 作为 ProgID：
 ; 只有打开命令、没有 DefaultIcon，图标回落到 exe 内嵌图标。
 ; 条件写入：只有打开命令正是本安装的 exe 才补，别的程序建的同名键不动。
-; 图标用该扩展名所属类别的那张（ICON 参数）；未列入 66 个的类型由 Applications 键的 fallback 兜底。
+; 图标用该扩展名所属类别的那张（ICON 参数）；未列入 67 个的类型由 Applications 键的 fallback 兜底。
 ; 按已知扩展名逐个直读，不枚举 Software\Classes：NSIS 的 EnumRegKey 每次调用
 ; 都要重开一次父键，HKLM 下 5000+ 个子键会把安装拖到十分钟量级。
 !macro QM_AUTOFILE_ICON EXT ICON
@@ -147,6 +147,11 @@ LangString ^FontSize 0 "10"
   WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Web\shell" "" "open"
   WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Web\shell\open\command" "" '"$INSTDIR\qingmiaoreader.exe" "%1"'
 
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf" "" "PDF 文档"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf\DefaultIcon" "" "$INSTDIR\icons\filetype\pdf.ico,0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf\shell" "" "open"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf\shell\open\command" "" '"$INSTDIR\qingmiaoreader.exe" "%1"'
+
   ; 2) 各扩展名的「打开方式」候选登记（默认程序仍由用户自己选）。
   ; QingMiaoReader.Markdown
   WriteRegStr SHELL_CONTEXT "Software\Classes\.md\OpenWithProgids" "QingMiaoReader.Markdown" ""
@@ -229,6 +234,8 @@ LangString ^FontSize 0 "10"
   WriteRegStr SHELL_CONTEXT "Software\Classes\.html\OpenWithProgids" "QingMiaoReader.Web" ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\.htm\OpenWithProgids" "QingMiaoReader.Web" ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\.wxml\OpenWithProgids" "QingMiaoReader.Web" ""
+  ; QingMiaoReader.Pdf
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.pdf\OpenWithProgids" "QingMiaoReader.Pdf" ""
 
   ; 3) 兜底：未列入上述类别的新类型被交给轻瞄时，Windows 把默认程序记在按 exe 共用的
   ;    Applications\qingmiaoreader.exe 上，该键没有 DefaultIcon；这里给它一张通用文件图标。
@@ -302,6 +309,7 @@ LangString ^FontSize 0 "10"
   !insertmacro QM_AUTOFILE_ICON wxml web
   !insertmacro QM_AUTOFILE_ICON md markdown
   !insertmacro QM_AUTOFILE_ICON markdown markdown
+  !insertmacro QM_AUTOFILE_ICON pdf pdf
 
   ; 5) SHCNE_ASSOCCHANGED = 0x08000000；后两个参数是 PIDL 与名称，本节场景无意义，传 0。
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
@@ -349,6 +357,7 @@ LangString ^FontSize 0 "10"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.Java"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.C"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.Web"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.md\OpenWithProgids" "QingMiaoReader.Markdown"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.markdown\OpenWithProgids" "QingMiaoReader.Markdown"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.ts\OpenWithProgids" "QingMiaoReader.Code"
@@ -415,6 +424,7 @@ LangString ^FontSize 0 "10"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.html\OpenWithProgids" "QingMiaoReader.Web"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.htm\OpenWithProgids" "QingMiaoReader.Web"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.wxml\OpenWithProgids" "QingMiaoReader.Web"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.pdf\OpenWithProgids" "QingMiaoReader.Pdf"
 
   ; 兜底图标指向安装目录里的 fallback.ico，卸载后文件已不存在——只在值是我们写的时删掉。
   ClearErrors
@@ -492,5 +502,6 @@ LangString ^FontSize 0 "10"
   !insertmacro QM_AUTOFILE_CLEAN wxml web
   !insertmacro QM_AUTOFILE_CLEAN md markdown
   !insertmacro QM_AUTOFILE_CLEAN markdown markdown
+  !insertmacro QM_AUTOFILE_CLEAN pdf pdf
 
 !macroend

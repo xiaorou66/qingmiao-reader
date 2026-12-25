@@ -6,7 +6,8 @@ import { watch, unwatch } from './watch.js';
 import { renderInto, renderCodeInto, captureDetails, applyDetails } from './render.js';
 import { renderImageView, destroyImageView } from './imageview.js';
 import { renderMediaView, destroyMediaView } from './mediaview.js';
-import { isImage, isMedia, isCode, isTextTab, imageDirKey, mediaDirKey } from './filetypes.js';
+import { renderPdfView, destroyPdfView } from './pdfview.js';
+import { isImage, isMedia, isPdf, isCode, isTextTab, imageDirKey, mediaDirKey } from './filetypes.js';
 import { updateNetBar } from './netguard.js';
 import { renderOutline, clearOutline, applyOutline } from './outline.js';
 import { HELP_PAGES, loadHelpDoc } from './help.js';
@@ -30,15 +31,26 @@ const HARD_MAX = 8 * 1024 * 1024;   // >8MB 直接拒绝打开：不是轻瞄的
 const IMAGE_MAX = 20 * 1024 * 1024;
 /** 音视频单独的上限，与后端 `MAX_MEDIA` 一致（200MB）。 */
 const MEDIA_MAX = 200 * 1024 * 1024;
+/** PDF 单独的上限，与后端 `MAX_PDF` 一致（50MB）。PDF 走 PDF.js 按需渲染，不套文本 3/8MB 门槛。 */
+const PDF_MAX = 50 * 1024 * 1024;
 /** 同时打开的媒体标签上限。非活动媒体标签不保留播放器元素（切走即销毁），
  *  所以这**不是性能闸门**，只是防止误操作开一堆标签的兜底；真正占用解码器的只有当前标签。 */
 const MEDIA_TAB_MAX = 10;
 
-/** 媒体超出 200MB：只弹提示，不提供「仍要打开」。 */
+/** 音视频超出 200MB：只弹提示，不提供「仍要打开」。 */
 async function rejectHugeMedia(size) {
   await confirmDialog(
     `该媒体文件约 ${fmtSize(size)}，超出轻瞄的处理范围（200 MB）。`,
     { okText: '知道了', subText: '大文件请用专业播放器打开。' }
+  );
+  return false;
+}
+
+/** PDF 超出 50MB：只弹提示，不提供「仍要打开」。 */
+async function rejectHugePdf(size) {
+  await confirmDialog(
+    `该 PDF 约 ${fmtSize(size)}，超出轻瞄的处理范围（50 MB）。`,
+    { okText: '知道了', subText: '大文件请用专业 PDF 阅读器打开。' }
   );
   return false;
 }
@@ -183,6 +195,7 @@ async function retargetImageTab(tab, nextPath) {
   tab.stat = { size: stat.size, mtime: stat.mtime };
   tab.missing = false;
   tab.text = null;
+  tab.imgView = null;   // 换了张图：上一张的缩放 / 偏移不能带到新图上
 
   // 监听跟着路径走：图片同样会被人从外部替换 / 删除，翻页后要能自动刷新
   unwatch(oldPath).catch(swallow('watch', '翻页后注销旧监听异常：'));
@@ -252,6 +265,23 @@ export async function stepImage(delta) {
   return true;
 }
 
+/**
+ * 跳到同目录图片序列的第 page 张（1 起）——序号输入框用。
+ * 范围由调用方先夹紧并提示越界；已在当前张返回 false。
+ */
+export async function goImage(page) {
+  const active = state.session.active;
+  if (!active || !isImage(active)) return false;
+  const { list, index } = imageSiblings(active);
+  if (index < 0) return false;
+  const target = Math.round(page) - 1;
+  if (target === index) return false;
+  const next = list[target];
+  if (!next) return false;
+  await openTab(next);
+  return true;
+}
+
 /** 标签重名时用来区分的上一级目录名；取不到就返回空串。 */
 function parentLabel(p) {
   const parts = toFwdPath(p).split('/');
@@ -309,7 +339,7 @@ export function revealActiveTab(behavior = 'smooth') {
   if (!bar || bar.hidden) return;
   const active = bar.querySelector('.tab.is-active');
   if (!active) return;
-  // 浮层按钮各占 34px，滚动后给它们留出余量，避免活动标签刚好被遮住
+  // 浮层按钮各占 4+28=32px，留 34px 余量，滚动后避免活动标签刚好被遮住
   const pad = 34;
   // 用视口矩形差 + scrollLeft 换算标签在滚动内容中的坐标，避免受 offsetParent 影响
   const aL = active.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft;
@@ -426,6 +456,10 @@ export async function renderImageTab(tab) {
     index,
     total: list.length,
     onStep: (delta) => { stepImage(delta).catch(swallow('imageview', '翻页异常：')); },
+    onGo: (page) => { goImage(page).catch(swallow('imageview', '跳页异常：')); },
+    // 缩放 / 平移按标签记着：切走再切回、重启软件都保持原样，关闭标签即丢（saveState 有 400ms 防抖）
+    view: tab.imgView || null,
+    onView: (v) => { tab.imgView = v; saveState(); },
   });
   if (!ok) return false;
   // 图片没有标题、网络资源、阅读位置：三项都要显式清掉，
@@ -459,6 +493,7 @@ export async function renderMediaTab(tab) {
   const backTop = $('#back-top');
   if (!box) return false;
   destroyImageView();
+  destroyPdfView();
   const iv = $('#imgview');
   if (iv) iv.hidden = true;
   if (scroller) scroller.hidden = true;
@@ -485,12 +520,74 @@ export async function renderMediaTab(tab) {
   return true;
 }
 
+/**
+ * PDF 标签的渲染分支：把正文区换成 PDF 查看器。
+ *
+ * 与 renderImageTab / renderMediaTab 同构：收起 #scroller / #doc / 其它查看器，
+ * 显示 #pdfview，清掉大纲与网络计数（PDF 没有远程资源统计）。
+ * PDF 的滚动与缩放由查看器自己管，不参与 #scroller 的阅读位置记录。
+ *
+ * @returns {Promise<boolean>} false 表示被后来的渲染顶掉
+ */
+export async function renderPdfTab(tab) {
+  const doc = $('#doc');
+  const scroller = $('#scroller');
+  const box = $('#pdfview');
+  const empty = $('#empty');
+  const backTop = $('#back-top');
+  if (!box) return false;
+  destroyImageView();
+  destroyMediaView();
+  const iv = $('#imgview');
+  if (iv) iv.hidden = true;
+  if (scroller) scroller.hidden = true;
+  if (backTop) backTop.classList.remove('is-visible');
+  if (doc) {
+    doc.hidden = true;
+    doc.innerHTML = '';
+    doc.classList.remove('large-doc');
+    delete doc.dataset.ppc;
+    delete doc.dataset.ppcKey;
+    delete doc.dataset.chars;
+  }
+  if (empty) empty.hidden = true;
+  // 清掉上一个文档的大纲残留（PDF 页面目录默认收起，由工具条按钮开）。必须放在渲染前：
+  // 渲染成功时会按标签记住的状态把页面目录重新展开，之后再清/收起会把它误关掉。
+  clearOutline();
+  const obox = $('#outline');
+  if (obox) obox.hidden = true;
+  // 页面目录展开状态与视图状态（缩放 / 位置）都记在标签上：切标签、重启软件都保持原样，
+  // 关闭标签即丢弃（随会话存档落盘）
+  const ok = await renderPdfView(tab.path, tab.stat, {
+    thumbsOpen: !!tab.pdfThumbsOpen,
+    onThumbs: (open) => {
+      if (!!tab.pdfThumbsOpen === open) return;   // 加载恢复时重复回调，没变化不写盘
+      tab.pdfThumbsOpen = open;
+      saveState();
+    },
+    view: tab.pdfView || null,
+    onView: (v) => { tab.pdfView = v; saveState(); },
+  });
+  if (!ok) return false;
+  applyOutline();
+  state.netCounts = null;
+  state.netDismissed = false;
+  updateNetBar();
+  box.hidden = false;
+  return true;
+}
+
 /** 渲染某个标签的正文并恢复阅读位置。 */
 export async function showTab(tab) {
   const doc = $('#doc');
   const empty = $('#empty');
   if (!doc) return;
   tab.touched = ++touchSeq;   // 缓存淘汰按这个时间戳排，活跃标签永不被淘汰
+
+  // 切换标签先清掉上一个标签留下的错误条：缺失文件的标签被关掉后，相邻标签可能是
+  // 图片 / 音视频 / PDF（这些分支不走下面的文档分支，原来会漏掉清理），错误条就一直挂着。
+  // 本标签若是缺失文件，下面 catch 里会重新 showErrBar。
+  hideErrBar();
 
   // 音视频标签：同样不碰 readText / markdown 渲染，挂原生播放器
   if (isMedia(tab.path)) {
@@ -501,9 +598,19 @@ export async function showTab(tab) {
     return;
   }
 
+  // PDF 标签：整条链路不碰 readText / markdown 渲染，交给 PDF.js 查看器分支
+  if (isPdf(tab.path)) {
+    closeSearch();
+    if (!await renderPdfTab(tab)) return;
+    // PDF 无阅读位置（查看器自己管滚动与缩放），不走 noteRendered / restoreFor
+    renderTabs();
+    return;
+  }
+
   // 图片标签：整条链路都不碰 readText / markdown 渲染，交给查看器分支
   if (isImage(tab.path)) {
     destroyMediaView();
+    destroyPdfView();
     closeSearch();
     // 图片没有折叠块可存；但上一份文档的 DOM 还在，趁它没被清掉先存好
     if (samePath(getRenderedPath(), tab.path)) {
@@ -516,9 +623,10 @@ export async function showTab(tab) {
     return;
   }
 
-  // 切到文档标签：两个查看器都必须让位并释放（否则 resize 监听一直挂着、视频还会继续出声）
+  // 切到文档标签：三个查看器都必须让位并释放（否则 resize 监听一直挂着、视频还会继续出声）
   destroyImageView();
   destroyMediaView();
+  destroyPdfView();
   const box = $('#imgview');
   if (box) box.hidden = true;
   const scroller = $('#scroller');
@@ -555,7 +663,7 @@ export async function showTab(tab) {
       }
       tab.missing = true;
       tab.text = '';
-      showErrBar(`无法读取 ${tab.title}：${errText(e)}`, () => reloadTab(tab.path));
+      showErrBar(`无法读取 ${tab.title}：${errText(e)}`);
     }
   }
 
@@ -571,13 +679,6 @@ export async function showTab(tab) {
   await restoreFor(tab.path);
   renderTabs();
   trimTextCache();
-}
-
-async function reloadTab(path) {
-  const tab = findTab(path);
-  if (!tab) return;
-  tab.text = null;
-  await showTab(tab);
 }
 
 /* ── 文件被外部改名 / 移动后，标签跟过去（PRD 4.16） ─────────
@@ -700,6 +801,12 @@ export async function activateTab(path, followRoot = true) {
         await rejectHugeMedia(size);
         return;
       }
+    } else if (isPdf(tab.path)) {
+      // PDF 只受 50MB 上限约束，同样不套文本门槛
+      if (size > PDF_MAX) {
+        await rejectHugePdf(size);
+        return;
+      }
     } else {
       if (size > HARD_MAX) {
         await rejectHugeFile(size);
@@ -814,7 +921,9 @@ export async function openTab(rawPath, root = state.session.root) {
   }
   const image = isImage(path);
   const media = isMedia(path);
-  // 图片走自己的门槛（20MB，与后端 MAX_IMAGE 一致）；媒体走 200MB；文本门槛对两者都没有意义。
+  const pdf = isPdf(path);
+  // 图片走自己的门槛（20MB，与后端 MAX_IMAGE 一致）；媒体走 200MB；PDF 走 50MB；
+  // 文本门槛对这三类都没有意义。
   if (image) {
     if (stat.size > IMAGE_MAX) {
       await confirmDialog(
@@ -827,6 +936,10 @@ export async function openTab(rawPath, root = state.session.root) {
     if (stat.size > MEDIA_MAX) {
       return rejectHugeMedia(stat.size);
     }
+  } else if (pdf) {
+    if (stat.size > PDF_MAX) {
+      return rejectHugePdf(stat.size);
+    }
   } else {
     if (stat.size > HARD_MAX) {
       return rejectHugeFile(stat.size);
@@ -836,9 +949,9 @@ export async function openTab(rawPath, root = state.session.root) {
     }
   }
 
-  // 图片 / 音视频不读文本：readText 会把二进制解成乱码。stat 已经拿到，直接开标签。
+  // 图片 / 音视频 / PDF 不读文本：readText 会把二进制解成乱码。stat 已经拿到，直接开标签。
   let payload = null;
-  if (!image && !media) {
+  if (!image && !media && !pdf) {
     try {
       payload = await readText(path);
       const note = encodingNote(payload.encoding);

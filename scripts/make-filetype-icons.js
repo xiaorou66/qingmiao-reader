@@ -1,4 +1,4 @@
-// 生成 16 类文件类型图标（随包安装，供分类 ProgID 的 DefaultIcon 引用）。
+// 生成 17 类文件类型图标（随包安装，供分类 ProgID 的 DefaultIcon 引用）。
 // 纯 Node 实现，无第三方依赖：SDF 画像素 → BMP/PNG → 包成 ICO。
 // 用法：node scripts/make-filetype-icons.js
 //
@@ -252,17 +252,17 @@ function drawBadge(c, x, y, sc) {
 const SYM = { x0: 72, y0: 80, x1: 176, y1: 150 };
 const GLOSS = 0.22; // 高光强度
 
-function ink(c, x, y, sc, d, col) {
+function ink(c, x, y, sc, d, col, depth = 1) {
   const cov = cover(d * sc);
   if (cov <= 0) return;
   const t = clamp01((y - SYM.y0) / (SYM.y1 - SYM.y0));
-  blend(c, mix3(mix3(col, WHITE, 0.2), mix3(col, BLACK, 0.12), t), cov);
+  blend(c, mix3(mix3(col, WHITE, 0.2 * depth), mix3(col, BLACK, 0.12 * depth), t), cov);
   // 高光：沿左上→右下的对角线衰减，只落在符号的左上区域
   const g = clamp01(1 - ((x - SYM.x0) * 0.8 + (y - SYM.y0) * 1.4) / 78);
-  if (g > 0) blend(c, WHITE, cov * g * GLOSS);
+  if (g > 0) blend(c, WHITE, cov * g * GLOSS * depth);
 }
 
-// ── 十六类符号（全部落在 SYM 框内）──────────────────────────
+// ── 十七类符号（全部落在 SYM 框内）──────────────────────────
 const seg = (ax, ay, bx, by, r) => (x, y) => sdSegment(x, y, ax, ay, bx, by, r);
 const LIGHT_BLUE = hex('#9CC6EA'); // 图片类元素描边用的浅蓝
 
@@ -293,7 +293,7 @@ const SYMBOLS = {
   },
   // Markdown（.md）：M + 向下箭头
   markdown(c, x, y, sc) {
-    const col = hex('#5FA89C');
+    const col = hex('#2C8478');
     for (const p of [
       seg(84, 88, 84, 144, 8), seg(122, 88, 122, 144, 8),
       seg(84, 88, 103, 118, 8), seg(122, 88, 103, 118, 8),
@@ -307,51 +307,53 @@ const SYMBOLS = {
     ink(c, x, y, sc, sdCircle(x, y, 152, 105, 9), hex('#E8B463'));
     ink(c, x, y, sc, sdConvex([[92, 138], [120, 100], [148, 138]], 3)(x, y), hex('#6FBF9F'));
   },
-  // 视频：一个圆圈 + 里面的三角
+  // 视频：圆圈 + 三角（浓玫红，加深渐变与高光增强立体光泽）
   video(c, x, y, sc) {
-    const col = hex('#C9858F');
-    ink(c, x, y, sc, Math.abs(sdCircle(x, y, 124, 115, 33)) - 3.5, col);
-    ink(c, x, y, sc, sdConvex([[111, 95], [111, 135], [148, 115]], 4.5)(x, y), col);
+    const col = hex('#C43A5E');
+    ink(c, x, y, sc, Math.abs(sdCircle(x, y, 124, 115, 33)) - 3.5, col, 1.5);
+    ink(c, x, y, sc, sdConvex([[111, 95], [111, 135], [148, 115]], 4.5)(x, y), col, 1.5);
   },
-  // 音频：音符（深红到红渐变，保留原结构，符尾轻微弧度）
+  // 音频：音符（深红到红渐变，符头与符尾边沿圆滑、立体光泽增强）
   audio(c, x, y, sc) {
     const col = hex('#B5283A');
     const flag = spline('audioFlag', [
-      [118, 86], [132, 89], [145, 95], [154, 102],
+      [118, 86], [125, 86.5], [133, 88.5], [140, 91.5],
+      [146, 95], [150.5, 99], [154, 103],
     ], 6);
-    ink(c, x, y, sc, sdEllipse(x, y, 104, 136, 20, 15), col);
-    ink(c, x, y, sc, sdSegment(x, y, 118, 136, 118, 86, 6), col);
-    ink(c, x, y, sc, flag(x, y), col);
+    ink(c, x, y, sc, sdEllipse(x, y, 104, 136, 20, 15), col, 1.5);
+    ink(c, x, y, sc, sdSegment(x, y, 118, 136, 118, 86, 6), col, 1.5);
+    ink(c, x, y, sc, flag(x, y), col, 1.5);
   },
-  // 兜底：通用文件（？号，浅灰蓝）
+  // 兜底：通用文件（？号，精确几何：270° 正圆弧 + 短竖 + 圆点，浅灰蓝）
   fallback(c, x, y, sc) {
-    const col = hex('#C6CED8');
-    const hook = spline('fbQuestion', [
-      [103, 101], [108, 90], [124, 86], [140, 90], [145, 101],
-      [139, 111], [124, 118], [124, 126],
-    ], 6.5);
-    ink(c, x, y, sc, hook(x, y), col);
-    ink(c, x, y, sc, sdCircle(x, y, 124, 141, 6.5), col);
+    const col = hex('#9FAEC0');
+    const T = 6;
+    // 钩子：圆心 (124,100) 半径 15 的 270° 圆弧，左→上→右→底
+    const hook = sdArc(x, y, 124, 100, 15, Math.PI, 2.5 * Math.PI, T);
+    ink(c, x, y, sc, hook, col);
+    ink(c, x, y, sc, sdSegment(x, y, 124, 115, 124, 125, T), col);
+    ink(c, x, y, sc, sdCircle(x, y, 124, 145, 6.5), col);
   },
   // CSS：# 号（深蓝渐变）
   css(c, x, y, sc) {
     const col = hex('#2E5FA8');
+    const T = 6.5;
     for (const p of [
-      seg(108, 87, 100, 143, 8), seg(148, 87, 140, 143, 8),
-      seg(82, 100, 164, 100, 8), seg(80, 130, 162, 130, 8),
+      seg(108, 87, 100, 143, T), seg(148, 87, 140, 143, T),
+      seg(82, 100, 164, 100, T), seg(80, 130, 162, 130, T),
     ]) ink(c, x, y, sc, p(x, y), col);
   },
-  // JSON：{} 大括号（橙黄渐变，样条曲线）
+  // JSON：{} 大括号（橙黄渐变，样条曲线，细长）
   json(c, x, y, sc) {
     const col = hex('#E09A3E');
     const left = spline('braceL', [
-      [100, 87], [91, 90], [88, 100], [88, 108], [78, 115],
-      [88, 122], [88, 130], [91, 140], [100, 143],
-    ], 7);
+      [100, 83], [91, 86], [88, 98], [88, 107], [78, 115],
+      [88, 123], [88, 132], [91, 144], [100, 147],
+    ], 5.5);
     const right = spline('braceR', [
-      [148, 87], [157, 90], [160, 100], [160, 108], [170, 115],
-      [160, 122], [160, 130], [157, 140], [148, 143],
-    ], 7);
+      [148, 83], [157, 86], [160, 98], [160, 107], [170, 115],
+      [160, 123], [160, 132], [157, 144], [148, 147],
+    ], 5.5);
     ink(c, x, y, sc, Math.min(left(x, y), right(x, y)), col);
   },
   // JS：JS 两个字母（深灰到灰渐变，样条曲线）
@@ -402,8 +404,8 @@ const SYMBOLS = {
   },
   // C 语言：大写 C（经典 C/C++ 蓝，右侧开口）
   c(c, x, y, sc) {
-    const col = hex('#00599C');
-    ink(c, x, y, sc, sdArc(x, y, 124, 115, 27, 0.58, 2 * Math.PI - 0.58, 7), col);
+    const col = hex('#5C7C99');
+    ink(c, x, y, sc, sdArc(x, y, 124, 115, 32, 0.82, 2 * Math.PI - 0.82, 8), col);
   },
   // YAML：斜体 ! 号（上粗下细，浅红渐变）
   yaml(c, x, y, sc) {
@@ -411,9 +413,21 @@ const SYMBOLS = {
     ink(c, x, y, sc, sdConvex([[123, 82], [144, 82], [124, 123], [112, 123]], 5)(x, y), col);
     ink(c, x, y, sc, sdCircle(x, y, 110, 146, 7.5), col);
   },
+  // PDF：Adobe 风格错位双 D 形 P（斜切扭曲，呈斜 8 状，浅红渐变）
+  pdf(c, x, y, sc) {
+    const col = hex('#E56A72');
+    const K = 2.22, ox = 124 - 23.5 * K, oy = 115 - 22 * K;
+    const u = (x - ox) / K, v = (y - oy) / K;
+    const uu = u + 0.4 * (22 - v); // 上右倾、下左倾
+    const d = (x0, y0, x1, y1, r, cx, cy, cr) =>
+      Math.min(sdRoundRect(uu, v, x0, y0, x1, y1, r), sdCircle(uu, v, cx, cy, cr));
+    const top = Math.max(d(20, 5, 31, 25, 0, 31, 15, 10), -d(26, 11, 31, 19, 0, 31, 15, 4));
+    const bot = Math.max(d(15.5, 20, 26.5, 39, 0, 15.5, 29.5, 9.5), -d(15.5, 26, 20.5, 33, 0, 15.5, 29.5, 3.5));
+    ink(c, x, y, sc, Math.min(top, bot) * K, col);
+  },
 };
 
-const ORDER = ['code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback', 'css', 'json', 'js', 'web', 'py', 'java', 'c', 'yaml'];
+const ORDER = ['code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback', 'css', 'json', 'js', 'web', 'py', 'java', 'c', 'yaml', 'pdf'];
 
 function render(kind, S) {
   const k = BASE / S;

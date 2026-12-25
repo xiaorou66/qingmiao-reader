@@ -16,7 +16,7 @@ const LEGAL = path.join(ROOT, 'docs/legal');
 const OUT = path.join(ROOT, 'src-tauri/THIRD-PARTY-NOTICES.txt');
 
 /** 随包分发的前端组件（构建期工具 esbuild / tauri-cli 不进包，不列）。 */
-const DIRECT = ['marked', 'marked-footnote', 'highlight.js', 'katex', 'mermaid', 'dompurify'];
+const DIRECT = ['marked', 'marked-footnote', 'highlight.js', 'katex', 'mermaid', 'dompurify', 'pdfjs-dist'];
 
 /** 字体条目：版权行取自字体内部 nameID 0（升级字体版本时必须同步核对）。 */
 const FONTS = [
@@ -68,6 +68,7 @@ function licenseOf(p) {
  */
 const COPYRIGHT_OVERRIDE = {
   dompurify: 'Copyright 2015 Mario Heiderich (https://github.com/cure53/DOMPurify)',
+  'pdfjs-dist': 'Copyright 2024 Mozilla Foundation (https://github.com/mozilla/pdf.js)',
   khroma: 'MIT © Fabio Spampinato, Andrew Maney',
   'marked-footnote': 'Copyright (c) 2022 bent10 (https://github.com/bent10/marked-extensions)',
 };
@@ -134,7 +135,7 @@ function main() {
     '',
     '许可一览：',
     '  内置字体 2 款        SIL Open Font License 1.1（附录 A）',
-    '  内置前端组件 6 个    MIT / BSD-3-Clause / Apache-2.0（附录 B / C / D）',
+    `  内置前端组件 ${DIRECT.length} 个    MIT / BSD-3-Clause / Apache-2.0（附录 B / C / D）`,
     `  传递依赖 ${transitive.length} 个     MIT / ISC / BSD / Apache-2.0 / EPL-2.0（第三节逐条列明）`,
     '',
     '',
@@ -174,6 +175,8 @@ function main() {
     '说明：以上组件经 esbuild 打包进 ui/vendor/，产物已剥离源码注释（含许可注释），',
     '版权声明与许可条款由本文件承担。DOMPurify 为 MPL-2.0 OR Apache-2.0 双许可，',
     '本软件选择 Apache-2.0；KaTeX 的数学字体（ui/vendor/katex/fonts/）随 KaTeX 以 MIT 分发。',
+    'PDF.js（pdfjs-dist）不经 esbuild 打包：以官方构建文件与 CMap 资源原样随包分发在',
+    'ui/vendor/pdfjs/（源文件头部保留其版权与 Apache-2.0 许可注释），只用于本地解析渲染，不调用其网络能力。',
     '',
     '',
     '三、传递依赖（Mermaid 渲染链，构建产物内实际包含的代码）',
@@ -200,7 +203,7 @@ function main() {
     '     https://github.com/kieler/elkjs',
     '   本软件以未修改的 npm 发行版形式内嵌该组件，未对其做任何改动。',
     '',
-    '2. Apache-2.0 组件（chevrotain 系列、DOMPurify）',
+    '2. Apache-2.0 组件（chevrotain 系列、DOMPurify、pdfjs-dist）',
     '   许可全文见附录 D。上述组件未附带额外 NOTICE 文件。',
     '',
     '3. MPL-2.0（DOMPurify 的可选许可）',
@@ -234,7 +237,7 @@ function main() {
     '附录 D — Apache License 2.0 全文',
     '-'.repeat(78),
     '',
-    '适用于：DOMPurify、chevrotain 及其 @chevrotain/* 子包。',
+    '适用于：DOMPurify、pdfjs-dist、chevrotain 及其 @chevrotain/* 子包。',
     '',
     read(path.join(LEGAL, 'Apache-2.0.txt')),
     '',

@@ -34,6 +34,32 @@ function copyKatexAssets() {
   console.log(`[vendor] katex/katex.min.css + ${n} 个字体文件`);
 }
 
+/**
+ * PDF.js：只拷运行所需三件——主入口、worker、cmaps（中文 PDF 未嵌入字体时的字符映射）。
+ * 用 legacy 构建兼容旧版 WebView2（Win10 机器内核可能偏旧）。
+ * 不拷 standard_fonts / wasm（各约 0.8MB）：前者缺失时回退系统字体，后者只服务 JPX 图像
+ * 与色彩管理等长尾特性，首版按体积取舍省掉。
+ */
+function copyPdfjsAssets() {
+  const src = path.join(ROOT, 'node_modules', 'pdfjs-dist');
+  const dst = path.join(VENDOR, 'pdfjs');
+  if (!fs.existsSync(src)) {
+    console.error('[vendor] 找不到 node_modules/pdfjs-dist，请先 npm install');
+    process.exit(1);
+  }
+  fs.mkdirSync(path.join(dst, 'cmaps'), { recursive: true });
+  for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) {
+    fs.copyFileSync(path.join(src, 'legacy', 'build', f), path.join(dst, f));
+  }
+  let n = 0;
+  for (const f of fs.readdirSync(path.join(src, 'cmaps'))) {
+    if (!f.endsWith('.bcmap')) continue;
+    fs.copyFileSync(path.join(src, 'cmaps', f), path.join(dst, 'cmaps', f));
+    n += 1;
+  }
+  console.log(`[vendor] pdfjs/pdf.min.mjs + pdf.worker.min.mjs + ${n} 个 cmaps`);
+}
+
 // 只认“会被浏览器取用”的形态，避免误伤字符串常量与 SVG 命名空间（http://www.w3.org/2000/svg）
 const RESOURCE_PATTERNS = [
   { name: 'css url()', re: /url\(\s*['"]?https?:\/\//i },
@@ -69,6 +95,7 @@ async function main() {
   }
 
   copyKatexAssets();
+  copyPdfjsAssets();
 
   const scan = [
     ...fs.readdirSync(VENDOR).filter((f) => f.endsWith('.js')).map((f) => path.join(VENDOR, f)),

@@ -8,7 +8,7 @@ import {
   FONT_SIZE_OPTS, LINE_HEIGHT_OPTS, NET_OPTS,
 } from './state.js';
 import { pickFolder, pickFile, openExternal, openCacheDir, errText, fileStat, errKind, takeStartupPath, takeStartupRejected } from './ipc.js';
-import { isMarkdownHref, isMediaHref, isImage, isMedia, isTextTab, isCode, isPlain, isOpenable, isOffice } from './filetypes.js';
+import { isMarkdownHref, isMediaHref, isImage, isMedia, isPdf, isTextTab, isCode, isPlain, isOpenable, isOffice } from './filetypes.js';
 import { log, errMsg, initLog, swallow } from './log.js';
 import {
   initTheme, applyTheme, renderThemePanel, setTheme,
@@ -296,20 +296,22 @@ function renderSettingsPanel() {
   //    只有 font-size 是 .875em（相对正文字号），所以**字号仍有效**，行高与字体无效。
   //  · 纯文本视图（txt / rst / log / env / mdx）仍走代码视图，字号有效、字体跟随正文字体可调，
   //    行高仍固定 1.8；网络策略无效。CSS 见 #doc .code-view.is-plain code。
-  //  · 图片 / 音视频查看器在独立的 #imgview / #mediaview 容器里，不在 #doc 内，四项全部无效。
+  //  · 图片 / 音视频 / PDF 查看器在独立的 #imgview / #mediaview / #pdfview 容器里，不在 #doc 内，四项全部无效。
   //  · 它们都没有远程资源，网络策略自然也无效。
   const active = state.session.active;
   const onImage = !!active && isImage(active);
   const onMedia = !!active && isMedia(active);
+  const onPdf = !!active && isPdf(active);
   const onCode = !!active && isCode(active);
   const onPlain = !!active && isPlain(active);
-  const onViewer = onImage || onMedia;
+  const onViewer = onImage || onMedia || onPdf;
   const offSize = onViewer;
   const offLine = onViewer || onCode;
   const offFont = onViewer || (onCode && !onPlain);
   const offNet = onViewer || onCode;
   const WHY_IMG = '图片预览不受此项影响（切回 Markdown 文档后可调）';
   const WHY_MEDIA = '音视频播放不受此项影响（切回 Markdown 文档后可调）';
+  const WHY_PDF = 'PDF 查看不受此项影响（切回 Markdown 文档后可调）';
   const WHY_CODE = '代码 / 配置视图不受此项影响（切回 Markdown 文档后可调）';
   const WHY_PLAIN_LINE = '纯文本视图行高固定为 1.8（切回 Markdown 文档后可调）';
   const WHY_PLAIN_NET = '纯文本视图不受此项影响（切回 Markdown 文档后可调）';
@@ -320,6 +322,7 @@ function renderSettingsPanel() {
     if (!off) return '';
     if (onImage) return WHY_IMG;
     if (onMedia) return WHY_MEDIA;
+    if (onPdf) return WHY_PDF;
     if (onPlain) return kind === 'line' ? WHY_PLAIN_LINE : WHY_PLAIN_NET;
     return WHY_CODE;
   };

@@ -171,13 +171,73 @@ export const hooks = {
 
 /* ── 持久化：state.json ─────────────────────────────────── */
 
+/* ── 视图状态（缩放 / 阅读位置）的读入校验 ────────────────
+ * 存档可能被手改、也可能是旧版本写的；非法字段一律丢弃，让查看器按默认状态打开，
+ * 不能因为一份坏存档让标签打不开。上下限与 pdfview.js / imageview.js 的 MIN_SCALE / MAX_SCALE 保持一致。 */
+const PDF_SCALE_MIN = 0.3;
+const PDF_SCALE_MAX = 4;
+const IMG_SCALE_MIN = 0.25;
+const IMG_SCALE_MAX = 8;
+
+function clampNum(v, lo, hi) {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+/** PDF 视图：{ fit, scale, pos:{ idx, ratio } }；结构不对返回 null（按默认打开）。 */
+export function cleanPdfView(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const scale = Number(v.scale);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  let pos = null;
+  if (v.pos && typeof v.pos === 'object') {
+    const idx = Number(v.pos.idx);
+    const ratio = Number(v.pos.ratio);
+    if (Number.isInteger(idx) && idx >= 0 && Number.isFinite(ratio)) {
+      pos = { idx, ratio: clampNum(ratio, 0, 1) };
+    }
+  }
+  return { fit: v.fit === true, scale: clampNum(scale, PDF_SCALE_MIN, PDF_SCALE_MAX), pos };
+}
+
+/** 图片视图：{ path, scale, tx, ty, mode, auto, natW, natH }；结构不对返回 null（按自动判断打开）。 */
+export function cleanImgView(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  if (typeof v.path !== 'string' || !v.path) return null;
+  if (v.mode !== 'free' && v.mode !== 'one' && v.mode !== 'fit') return null;
+  const scale = Number(v.scale);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  const tx = Number(v.tx);
+  const ty = Number(v.ty);
+  const natW = Number(v.natW);
+  const natH = Number(v.natH);
+  return {
+    path: toFwdPath(v.path),
+    scale: clampNum(scale, IMG_SCALE_MIN, IMG_SCALE_MAX),
+    tx: Number.isFinite(tx) ? tx : 0,
+    ty: Number.isFinite(ty) ? ty : 0,
+    mode: v.mode,
+    auto: v.auto === true,
+    // 尺寸未知 / 非法记 0：查看器加载后比对不一致会自动退回默认判断
+    natW: Number.isInteger(natW) && natW > 0 ? natW : 0,
+    natH: Number.isInteger(natH) && natH > 0 ? natH : 0,
+  };
+}
+
 export function snapshot() {
   return {
     version: CONFIG_VERSION,
     settings: state.settings,
     session: {
       root: state.session.root,
-      tabs: state.session.tabs.map((t) => ({ path: t.path, title: t.title, root: t.root || null })),
+      tabs: state.session.tabs.map((t) => {
+        const out = { path: t.path, title: t.title, root: t.root || null };
+        // 视图状态（缩放 / 阅读位置）与缩略图栏展开状态随标签落盘，重启软件后恢复；
+        // 关闭标签即随标签消失。字段缺席 = 按默认状态打开（老存档同样走这条）。
+        if (t.pdfThumbsOpen) out.pdfThumbsOpen = true;
+        if (t.pdfView) out.pdfView = t.pdfView;
+        if (t.imgView) out.imgView = t.imgView;
+        return out;
+      }),
       active: state.session.active,
     },
     recent: state.recent,
@@ -251,6 +311,7 @@ export async function loadState() {
       .filter((t) => t && typeof t.path === 'string' && t.path)
       .map((t) => {
         const p = toFwdPath(t.path);
+        const iv = cleanImgView(t.imgView);
         return {
           path: p,
           title: typeof t.title === 'string' && t.title ? t.title : p,
@@ -259,6 +320,11 @@ export async function loadState() {
           text: null,
           stat: null,
           touched: 0,
+          // 视图状态与缩略图栏展开状态：非法 / 缺席一律按默认打开
+          pdfView: cleanPdfView(t.pdfView),
+          // 图片视图必须属于当前这张图：路径对不上就丢弃（换图后不能沿用上一张的缩放）
+          imgView: iv && samePath(iv.path, p) ? iv : null,
+          pdfThumbsOpen: t.pdfThumbsOpen === true,
         };
       })
       // 去重：手改过的存档里可能出现同一文件的两种写法，留着就是两个标签抢同一份文件

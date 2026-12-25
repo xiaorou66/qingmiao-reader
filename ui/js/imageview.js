@@ -9,7 +9,7 @@
 // 失败再降级到 `read_image` data URL，与 render.js 的 attachImage 同构。
 
 import { imageSrc, readImage, errText } from './ipc.js';
-import { $, baseName, fmtSize } from './dom.js';
+import { $, baseName, fmtSize, icon, toast } from './dom.js';
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 8;
@@ -37,9 +37,12 @@ export function destroyImageView() {
  * 把一张图片渲染进查看器。
  * @param {string} path
  * @param {object} stat
- * @param {{index:number,total:number,onStep?:(delta:number)=>void}} [nav]
+ * @param {{index:number,total:number,onStep?:(delta:number)=>void,
+ *          view?:object,onView?:(v:object)=>void}} [nav]
  *        nav.index 为 -1 表示当前图不在扫描序列里（图片在扫描根之外），箭头全部置灰。
- *        onStep 由 tabs.js 注入——查看器不反向 import tabs，否则成环。
+ *        onStep / onGo 由 tabs.js 注入——查看器不反向 import tabs，否则成环。
+ *        view / onView：视图状态（缩放 / 平移 / 模式），由调用方按标签记忆（随会话落盘），
+ *        切回标签 / 重启软件时恢复，关闭标签即丢。
  * @returns {Promise<boolean>} false 表示渲染途中被后来的渲染顶掉，调用方应立即收手
  *                             （与 renderInto 的 aborted 语义一致）
  */
@@ -50,6 +53,7 @@ export async function renderImageView(path, stat, nav) {
   const view = createView(box, path, stat, nav);
   cur = view;
   box.hidden = false;
+  view.syncToast();
   await view.load();
   return cur === view;
 }
@@ -103,21 +107,30 @@ function createView(box, path, stat, nav) {
   const bar = document.createElement('div');
   bar.className = 'iv-bar';
   bar.innerHTML =
-    '<button type="button" data-iv="fit">适应窗口</button>' +
-    '<button type="button" data-iv="one">1:1</button>' +
+    `<button type="button" class="iv-ico-btn" data-iv="fit" aria-label="适应窗口" title="适应窗口">${icon('fit-width', 'iv-ico')}</button>` +
+    `<button type="button" class="iv-ico-btn" data-iv="one" aria-label="1:1" title="1:1">${icon('actual', 'iv-ico')}</button>` +
     '<span class="iv-sep"></span>' +
-    '<button type="button" data-iv="out" aria-label="缩小">−</button>' +
-    '<span class="iv-pct">100%</span>' +
-    '<button type="button" data-iv="in" aria-label="放大">+</button>' +
+    `<button type="button" class="iv-ico-btn" data-iv="out" aria-label="缩小" title="缩小">${icon('minus', 'iv-ico')}</button>` +
+    `<input class="iv-pct" type="text" inputmode="decimal" aria-label="缩放百分比" ` +
+      `title="输入百分比后回车（${Math.round(MIN_SCALE * 100)}–${Math.round(MAX_SCALE * 100)}%）" ` +
+      `value="100%" spellcheck="false" autocomplete="off">` +
+    `<button type="button" class="iv-ico-btn" data-iv="in" aria-label="放大" title="放大">${icon('plus', 'iv-ico')}</button>` +
     '<span class="iv-sep"></span>' +
-    '<button type="button" data-iv="reset">还原</button>' +
-    // 位置计数只在有序列时显示；没有序列时留空而不是显示 1/1（那是假信息）
-    (info2 ? `<span class="iv-sep"></span><span class="iv-pos">${info2.index + 1} / ${info2.total}</span>` : '');
+    `<button type="button" class="iv-ico-btn" data-iv="reset" aria-label="还原" title="还原">${icon('restore', 'iv-ico')}</button>` +
+    // 位置计数只在有序列时显示；没有序列时留空而不是显示 1/1（那是假信息）。
+    // 当前序号可输入（回车/失焦跳到对应图片），与百分比输入框同口径。
+    (info2
+      ? `<span class="iv-sep"></span><span class="iv-pos">` +
+        `<input class="iv-pageno" type="text" inputmode="numeric" aria-label="图片序号" ` +
+        `title="输入序号后回车跳到对应图片（1–${info2.total}）" value="${info2.index + 1}" spellcheck="false" autocomplete="off">` +
+        `<span class="iv-total">/ ${info2.total}</span></span>`
+      : '');
 
   stage.appendChild(img);
   box.append(stage, info, bar, prev, next);
 
   const pct = bar.querySelector('.iv-pct');
+  const pageno = bar.querySelector('.iv-pageno');
   const btnFit = bar.querySelector('[data-iv="fit"]');
   const btnOne = bar.querySelector('[data-iv="one"]');
 
@@ -127,12 +140,105 @@ function createView(box, path, stat, nav) {
   // 初值与 load() 里的自动判断在尺寸未知时的结果保持一致（'one'），
   // 否则图片加载完成前工具条会短暂高亮错按钮。
   const st = { scale: 1, tx: 0, ty: 0, mode: 'one', auto: true, natW: 0, natH: 0, dead: false };
+  let ready = false;   // 图片加载完才允许回写视图状态，避免初始化态覆盖标签上存的
+
+  /** 把当前视图状态回写给调用方记到标签上（path / 尺寸一起带上，换图或换文件即失效）。 */
+  function saveView() {
+    if (!ready || !nav || typeof nav.onView !== 'function') return;
+    nav.onView({
+      path, scale: st.scale, tx: st.tx, ty: st.ty,
+      mode: st.mode, auto: st.auto, natW: st.natW, natH: st.natH,
+    });
+  }
 
   function apply() {
     img.style.transform = `translate(${st.tx}px, ${st.ty}px) scale(${st.scale})`;
-    pct.textContent = Math.round(st.scale * 100) + '%';
+    // 聚焦输入时不覆盖用户正在敲的内容；失焦后由 onPctBlur 回显真实比例
+    if (document.activeElement !== pct) pct.value = fmtPct(st.scale);
     btnFit.classList.toggle('is-on', st.mode === 'fit');
     btnOne.classList.toggle('is-on', st.mode === 'one');
+    saveView();
+  }
+
+  function fmtPct(s) {
+    return Math.round(s * 100) + '%';
+  }
+
+  /**
+   * 应用百分比输入框里的值（与 PDF 工具条同口径）：`100`、`100%`、` 150 %` 都认。
+   * 25%–800% 之外不止夹紧，还弹 toast 说明范围——否则用户敲了 1000 只看到自己跳回 800，
+   * 不知道是上限而不是没生效。四舍五入到整数百分比后再设，显示值就是用户输的那个数。
+   */
+  function commitPct() {
+    const n = parseFloat(pct.value.trim().replace(/%$/, ''));
+    if (!Number.isFinite(n)) return;
+    const lo = Math.round(MIN_SCALE * 100);
+    const hi = Math.round(MAX_SCALE * 100);
+    let want = Math.round(n);
+    if (n < lo || n > hi) {
+      want = clamp(want, lo, hi);
+      toast(`缩放比例范围为 ${lo}%–${hi}%，已调整为 ${want}%`, 'warn', 2500);
+    }
+    // 未改动（只聚焦后失焦 / Esc 还原 / 输入的就是当前四舍五入值）：不动比例，也不退出当前模式
+    if (want === Math.round(st.scale * 100)) return;
+    zoomCenter((want / 100) / st.scale);
+  }
+
+  function onPctKey(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      pct.blur();             // 失焦即提交（见 onPctBlur）
+    } else if (e.key === 'Escape') {
+      pct.value = fmtPct(st.scale);
+      pct.blur();
+    }
+  }
+
+  function onPctFocus() {
+    pct.select();
+  }
+
+  function onPctBlur() {
+    commitPct();
+    pct.value = fmtPct(st.scale);   // 非法输入或越界夹紧后回显真实比例
+  }
+
+  /**
+   * 序号输入框（与百分比输入框同口径）：输入第几张后回车/失焦跳到那张。
+   * 超出 1–total 先 toast 说明再夹紧；非数字还原回显当前；已在当前张不动。
+   * 实际跳转交给 tabs.js 注入的 onGo（查看器不反向 import tabs，避免成环）。
+   */
+  function commitPage() {
+    if (!info2 || !pageno) return;
+    const cur = info2.index + 1;
+    const n = parseInt(pageno.value.trim(), 10);
+    if (!Number.isFinite(n)) { pageno.value = String(cur); return; }
+    let want = n;
+    if (n < 1 || n > info2.total) {
+      want = clamp(n, 1, info2.total);
+      toast(`图片序号范围为 1–${info2.total}，已调整为第 ${want} 张`, 'warn', 2500);
+    }
+    pageno.value = String(cur);   // 回显当前；成功跳转后由新视图显示目标序号
+    if (want === cur || typeof nav.onGo !== 'function') return;
+    nav.onGo(want);
+  }
+
+  function onPageKey(e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      pageno.blur();            // 失焦即提交（见 onPageBlur）
+    } else if (e.key === 'Escape') {
+      pageno.value = String(info2.index + 1);
+      pageno.blur();
+    }
+  }
+
+  function onPageFocus() {
+    pageno.select();
+  }
+
+  function onPageBlur() {
+    commitPage();
   }
 
   /**
@@ -235,6 +341,22 @@ function createView(box, path, stat, nav) {
     setMode(st.mode === 'one' ? 'fit' : 'one');
   }
 
+  /**
+   * 工具条 ± 按钮单步缩放。已经贴到上下限时（按一次不会再变）弹 toast 说明——
+   * 不与滚轮共用：滚轮在触控板连发下提示会刷屏，而且手感上「推到头」本身有反馈。
+   */
+  function zoomStep(k) {
+    const lo = Math.min(MIN_SCALE, st.scale);
+    const next = clamp(st.scale * k, lo, MAX_SCALE);
+    if (next === st.scale) {
+      toast(k > 1
+        ? `已达到最大缩放比例 ${Math.round(MAX_SCALE * 100)}%`
+        : `已达到最小缩放比例 ${Math.round(lo * 100)}%`, 'warn', 2000);
+      return;
+    }
+    zoomCenter(k);
+  }
+
   function onBarClick(e) {
     const b = e.target.closest('[data-iv]');
     if (!b) return;
@@ -243,8 +365,8 @@ function createView(box, path, stat, nav) {
     // 还原 = 回到打开时的自动判断（小图 1:1 / 大图适应），而不是强行回到适应窗口——
     // 「还原」的自然含义是回到刚打开的样子。
     else if (act === 'reset') applyAuto();
-    else if (act === 'in') zoomCenter(WHEEL_STEP);
-    else if (act === 'out') zoomCenter(1 / WHEEL_STEP);
+    else if (act === 'in') zoomStep(WHEEL_STEP);
+    else if (act === 'out') zoomStep(1 / WHEEL_STEP);
   }
 
   /** 翻页：交给 tabs.js 注入的回调。查看器不自己改标签状态。 */
@@ -297,6 +419,21 @@ function createView(box, path, stat, nav) {
     });
   }
 
+  /**
+   * 图片预览期间让全局 toast 以图片容器为中心：左目录栏展开时窗口中心在视觉上偏左。
+   * 只写一个水平偏移变量给 .toast 用（见 styles.css），其它场景不设它、维持窗口居中；
+   * 容器尺寸/位置变化（左栏开合、拖拽、窗口缩放、右侧大纲）由 ResizeObserver 实时跟进，
+   * 离开图片预览时在 dispose 里清掉。
+   */
+  let toastRo = null;
+  function syncToast() {
+    if (st.dead || box.hidden) return;
+    const r = box.getBoundingClientRect();
+    if (!r.width) return;
+    const dx = r.left + r.width / 2 - window.innerWidth / 2;
+    document.documentElement.style.setProperty('--toast-dx', `${dx.toFixed(1)}px`);
+  }
+
   stage.addEventListener('wheel', onWheel, { passive: false });
   stage.addEventListener('pointerdown', onDown);
   stage.addEventListener('pointermove', onMove);
@@ -304,10 +441,23 @@ function createView(box, path, stat, nav) {
   stage.addEventListener('pointercancel', onUp);
   stage.addEventListener('dblclick', onDblClick);
   bar.addEventListener('click', onBarClick);
+  pct.addEventListener('keydown', onPctKey);
+  pct.addEventListener('focus', onPctFocus);
+  pct.addEventListener('blur', onPctBlur);
   prev.addEventListener('click', onPrev);
   next.addEventListener('click', onNext);
+  if (pageno) {
+    pageno.addEventListener('keydown', onPageKey);
+    pageno.addEventListener('focus', onPageFocus);
+    pageno.addEventListener('blur', onPageBlur);
+  }
   window.addEventListener('keydown', onKey);
   window.addEventListener('resize', onResize);
+
+  if (typeof ResizeObserver === 'function') {
+    toastRo = new ResizeObserver(syncToast);
+    toastRo.observe(box);
+  }
 
   function showError(msg) {
     stage.replaceChildren();
@@ -355,15 +505,38 @@ function createView(box, path, stat, nav) {
       // 无内在尺寸的 SVG：按原始大小显示，不猜「适应窗口」——猜错就是糊一片
       setMeta((stat ? `${fmtSize(stat.size)} · ` : '') + '宽高 由内容决定');
       setMode('one');
+      ready = true;
+      saveView();
       return;
     }
     setMeta((stat ? `${fmtSize(stat.size)} · ` : '') + `宽高 ${st.natW} × ${st.natH}`);
     // 默认模式按图片与显示区的大小关系自动判断：小图 1:1（放大只会糊），
     // 大图适应窗口（1:1 会被截断，而图片视图里没有横向滚动条可救）。
-    applyAuto();
+    // 切回同一张图（路径 + 像素尺寸都一致）时恢复上次的视图；换图 / 换文件一律回到自动判断。
+    const sv = nav && nav.view;
+    const same = sv && typeof sv === 'object' && sv.path === path
+      && sv.natW === st.natW && sv.natH === st.natH
+      && Number.isFinite(sv.scale) && sv.scale > 0;
+    if (same && sv.mode === 'free') {
+      // free 模式（滚轮 / 拖动 / 输入比例之后的视图）：比例与平移量原样还原
+      st.scale = clamp(sv.scale, MIN_SCALE, MAX_SCALE);
+      st.tx = Number.isFinite(sv.tx) ? sv.tx : 0;
+      st.ty = Number.isFinite(sv.ty) ? sv.ty : 0;
+      st.mode = 'free';
+      st.auto = !!sv.auto;
+      apply();
+    } else if (same && (sv.mode === 'one' || sv.mode === 'fit')) {
+      // 1:1 / 适应窗口：比例按当前舞台重算（窗口尺寸可能已变），平移归零
+      setMode(sv.mode, !!sv.auto);
+    } else {
+      applyAuto();
+    }
+    ready = true;
+    saveView();
   }
 
   function dispose() {
+    saveView();   // 离开标签前把视图状态回写到标签
     st.dead = true;
     if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
     stage.removeEventListener('wheel', onWheel);
@@ -373,12 +546,22 @@ function createView(box, path, stat, nav) {
     stage.removeEventListener('pointercancel', onUp);
     stage.removeEventListener('dblclick', onDblClick);
     bar.removeEventListener('click', onBarClick);
+    pct.removeEventListener('keydown', onPctKey);
+    pct.removeEventListener('focus', onPctFocus);
+    pct.removeEventListener('blur', onPctBlur);
     prev.removeEventListener('click', onPrev);
     next.removeEventListener('click', onNext);
+    if (pageno) {
+      pageno.removeEventListener('keydown', onPageKey);
+      pageno.removeEventListener('focus', onPageFocus);
+      pageno.removeEventListener('blur', onPageBlur);
+    }
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onResize);
+    if (toastRo) { toastRo.disconnect(); toastRo = null; }
+    document.documentElement.style.removeProperty('--toast-dx');
   }
 
   apply();
-  return { load, dispose };
+  return { load, dispose, syncToast };
 }

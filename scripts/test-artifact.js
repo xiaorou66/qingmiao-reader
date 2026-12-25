@@ -17,6 +17,8 @@ const {
   UI_ALLOWED,
 } = require('./artifact-check');
 
+const path = require('path');
+
 let pass = 0;
 let fail = 0;
 
@@ -261,7 +263,7 @@ eq(r.warnings.length, 1, '图标目录读不到 → 1 条告警');
   const byId = Object.fromEntries(CATEGORY_PROGIDS.map((c) => [c.id, c.exts]));
   // 比集合而不是比顺序：钩子里的扩展名按类别分组，顺序不再等于 CODE_LANG 键序。
   const TEXT_FAMILY = CATEGORY_PROGIDS
-    .filter((c) => !['QingMiaoReader.Markdown', 'QingMiaoReader.Image', 'QingMiaoReader.Video', 'QingMiaoReader.Audio'].includes(c.id))
+    .filter((c) => !['QingMiaoReader.Markdown', 'QingMiaoReader.Image', 'QingMiaoReader.Video', 'QingMiaoReader.Audio', 'QingMiaoReader.Pdf'].includes(c.id))
     .flatMap((c) => c.exts);
   eq([...TEXT_FAMILY].sort(), [...codeExts].sort(),
     '代码 / 配置 / 文本与各专属语言类的扩展名并集与 filetypes.js CODE_LANG 一致');
@@ -270,6 +272,7 @@ eq(r.warnings.length, 1, '图标目录读不到 → 1 条告警');
   eq(byId['QingMiaoReader.Video'], list('VIDEO_EXTS'), '视频类扩展名与 filetypes.js VIDEO_EXTS 一致');
   eq(byId['QingMiaoReader.Audio'], list('AUDIO_EXTS'), '音频类扩展名与 filetypes.js AUDIO_EXTS 一致');
   eq(byId['QingMiaoReader.Markdown'], list('MD_EXTS'), 'md / markdown 与 filetypes.js MD_EXTS 一致');
+  eq(byId['QingMiaoReader.Pdf'], list('PDF_EXTS'), 'PDF 扩展名与 filetypes.js PDF_EXTS 一致');
 }
 
 r = checkArtifacts(base({ hookText: null }));
@@ -390,7 +393,7 @@ eq(UI_ALLOWED.includes('styles.css'), true, '白名单含 styles.css');
 
 // —— 开发包模式（dev 分支预览包；纯函数，不需要真打包）——
 
-const { resolveBuildMode, devVersionOf, outDirName, matchesVersionFile } = require('./dist');
+const { resolveBuildMode, devVersionOf, outDirName, outDirPath, matchesVersionFile } = require('./dist');
 
 eq(resolveBuildMode([], 'main').mode, 'release', 'main 分支无参数 → 正式发布模式');
 eq(resolveBuildMode([], 'dev').mode, 'dev', 'dev 分支无参数 → 开发包模式');
@@ -401,6 +404,8 @@ eq(!!resolveBuildMode(['--dev', '--release'], 'main').error, true, '--dev 与 --
 eq(devVersionOf('1.0.0'), '1.0.0-dev', '开发包版本号 = 当前版本 + -dev');
 eq(outDirName('20261221-153000', 'dev'), 'release-20261221-153000-dev', '开发包产物目录带 -dev 后缀');
 eq(outDirName('20261221-153000', 'release'), 'release-20261221-153000', '正式包产物目录不带后缀');
+eq(outDirPath('20261221-153000', 'dev'), path.join('release', 'release-20261221-153000-dev'), '产物目录统一位于 release/ 下（开发包）');
+eq(outDirPath('20261221-153000', 'release'), path.join('release', 'release-20261221-153000'), '产物目录统一位于 release/ 下（正式包）');
 
 eq(matchesVersionFile('QingmiaoReader_1.0.0_x64-setup.exe', '1.0.0'), true, '正式包产物名匹配正式版本 1.0.0');
 eq(matchesVersionFile('QingmiaoReader_1.0.0-dev_x64-setup.exe', '1.0.0'), false, '正式版本 1.0.0 不误匹配残留的 1.0.0-dev 安装包');

@@ -1,11 +1,12 @@
 // 空状态（PRD 4.13）：大按钮 + 拖入提示 + 最近打开列表。
 
 import { state } from './state.js';
-import { $, esc, baseName } from './dom.js';
+import { $, esc, baseName, hideErrBar } from './dom.js';
 import { clearOutline, applyOutline } from './outline.js';
 import { updateNetBar } from './netguard.js';
 import { destroyImageView } from './imageview.js';
 import { destroyMediaView } from './mediaview.js';
+import { destroyPdfView } from './pdfview.js';
 
 export function showEmpty() {
   const doc = $('#doc');
@@ -20,10 +21,11 @@ export function showEmpty() {
     codeTitle.removeAttribute('title');
   }
   if (tabs) tabs.hidden = true;
-  // 关掉最后一个标签时若它是图片 / 音视频：查看器必须收起，否则空状态被它盖住、
+  // 关掉最后一个标签时若它是图片 / 音视频 / PDF：查看器必须收起，否则空状态被它盖住、
   // resize 监听一直挂着、视频还会继续出声（没有任何标签会再调 destroy*View）
   destroyImageView();
   destroyMediaView();
+  destroyPdfView();
   const scroller = $('#scroller');
   if (scroller) scroller.hidden = false;
   if (empty) empty.hidden = false;
@@ -33,6 +35,8 @@ export function showEmpty() {
   // 弹层仍挂着上一个文档的 netCounts 不消失（showTab 是唯一设置计数的入口，关闭不经过它）
   state.netCounts = null;
   updateNetBar();
+  // 错误条同理：关闭最后一个（缺失的）标签后回到空状态，错误条若留着会一直挂在顶部
+  hideErrBar();
   renderEmpty();
 }
 
@@ -58,7 +62,7 @@ export function renderEmpty() {
     `<div class="empty-title">轻瞄阅读器</div>` +
     `<div class="empty-sub">轻瞄一眼，只看不写...</div>` +
     `<button class="btn-primary" data-act="open-file">打开文件</button>` +
-    `<div class="empty-hint">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频<br>支持查看 md / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件</div>`;
+    `<div class="empty-hint">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、代码、图片与音视频<br>支持查看 md / pdf / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件</div>`;
 
   if (state.recent.length) {
     html +=

@@ -1,8 +1,8 @@
 // 一键打包：版本同步 → vendor → tauri build → 产物拷到新时间戳目录 → CHANGELOG 追加。
-// 目录约定：release-YYYYMMDD-HHmmss，全新目录，绝不删除或覆盖旧产物。
+// 目录约定：release/release-YYYYMMDD-HHmmss，全新目录，绝不删除或覆盖旧产物。
 // 两种模式（按分支自动分流，可用 --dev / --release 显式覆盖）：
 //   - main 分支：正式发布。要求工作区干净（仅放行 package.json 版本改动）；写 CHANGELOG、提交发布元数据、打 tag。
-//   - 其它分支：开发预览包。允许脏工作区；临时版本 x.y.z-dev，产物目录 release-<stamp>-dev；
+//   - 其它分支：开发预览包。允许脏工作区；临时版本 x.y.z-dev，产物目录 release/release-<stamp>-dev；
 //     不写 CHANGELOG、不提交、不打 tag，构建结束后还原版本元数据（dev 分支不残留 -dev 版本号）。
 const fs = require('fs');
 const path = require('path');
@@ -111,6 +111,11 @@ function checkReleaseTagFree(version, tags) {
 /** 产物目录名：正式包 release-<stamp>，开发包 release-<stamp>-dev。 */
 function outDirName(stamp, mode) {
   return `release-${stamp}${mode === 'dev' ? '-dev' : ''}`;
+}
+
+/** 产物目录（相对仓库根）：统一放在 release/ 下，即 release/<outDirName>。 */
+function outDirPath(stamp, mode) {
+  return path.join('release', outDirName(stamp, mode));
 }
 
 /** 开发包：打包前快照所有会被写版本号的元数据文件（Buffer 保留原换行符）。 */
@@ -271,11 +276,11 @@ function buildAndCollect({ argv, mode, version }) {
 
   const d = new Date();
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  const outDir = path.join(ROOT, outDirName(stamp, mode));
+  const outDir = path.join(ROOT, outDirPath(stamp, mode));
   if (fs.existsSync(outDir)) {
     fail(`目录已存在，拒绝覆盖：${outDir}`);
   }
-  fs.mkdirSync(outDir);
+  fs.mkdirSync(outDir, { recursive: true });
   for (const f of files) fs.copyFileSync(path.join(NSIS_DIR, f), path.join(outDir, f));
   console.log(`\n[dist] 产物目录：${path.relative(ROOT, outDir)}`);
 
@@ -289,7 +294,7 @@ function buildAndCollect({ argv, mode, version }) {
   let text = fs.existsSync(CHANGELOG) ? fs.readFileSync(CHANGELOG, 'utf8') : '# 更新记录\n';
   const title = `## v${version} — ${date}`;
   const exeFile = files.find(f => f.endsWith('.exe')) || files[0];
-  const artifact = `\`${path.relative(ROOT, outDir)}/${exeFile}\``;
+  const artifact = `\`${path.relative(ROOT, outDir).split(path.sep).join('/')}/${exeFile}\``;
   if (!text.includes(title)) {
     const lines = changes.length
       ? changes.map(c => `- ${c}`).join('\n')
@@ -356,7 +361,7 @@ function main() {
 
   const snap = mode === 'dev' ? snapshotMeta() : null;
   if (mode === 'dev') {
-    console.log(`[dist] 开发包模式（分支 ${branch}）：临时版本 ${version}，产物目录 release-<时间>-dev；`
+    console.log(`[dist] 开发包模式（分支 ${branch}）：临时版本 ${version}，产物目录 release/release-<时间>-dev；`
       + '不写 CHANGELOG、不提交、不打 tag，结束后还原版本元数据。');
   } else {
     console.log(`[dist] 正式发布模式（分支 ${branch}）：版本 ${version}`);
@@ -372,7 +377,7 @@ function main() {
   }
 }
 
-module.exports = { resolveBuildMode, devVersionOf, outDirName, matchesVersionFile, checkReleaseTagFree };
+module.exports = { resolveBuildMode, devVersionOf, outDirName, outDirPath, matchesVersionFile, checkReleaseTagFree };
 
 if (require.main === module) {
   try {

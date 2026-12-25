@@ -28,7 +28,14 @@ export const AUDIO_EXTS = ['mp3', 'm4a', 'wav', 'ogg', 'oga', 'flac'];
 export const MEDIA_EXTS = [...VIDEO_EXTS, ...AUDIO_EXTS];
 
 /**
- * 办公文档扩展名（Word / 表格 / 演示 / PDF / 版式文档）。这类文件版式、字体与表格
+ * PDF 扩展名（不含点号）。与后端 `main.rs` 的 `pdf_mime_of` **一一对应**——
+ * 后端只按它放行 `read_pdf` 与启动参数。
+ * 从办公文档组移出：PDF 走独立的查看器分支（pdfview.js），有自己的上限（50MB）与标签策略。
+ */
+export const PDF_EXTS = ['pdf'];
+
+/**
+ * 办公文档扩展名（Word / 表格 / 演示 / 版式文档）。这类文件版式、字体与表格
  * 信息重，本软件不解析其内容；命中时不按普通「不支持」一刀切，而是给出专用提示，
  * 引导用户用 WPS Office / Microsoft Office 打开。
  * 与 OPENABLE_EXTS 互斥，不参与目录树灰显计数与文件对话框过滤器。
@@ -37,7 +44,6 @@ export const OFFICE_GROUPS = [
   { name: 'Word 文档', exts: ['doc', 'docx', 'docm', 'dot', 'dotx', 'wps', 'wpt', 'rtf', 'odt'] },
   { name: '表格文档', exts: ['xls', 'xlsx', 'xlsm', 'xlsb', 'xlt', 'xltx', 'xltm', 'et', 'ett', 'ods'] },
   { name: '演示文稿', exts: ['ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'pot', 'potx', 'dps', 'dpt', 'odp'] },
-  { name: 'PDF 文档', exts: ['pdf'] },
   { name: '版式文档', exts: ['ofd', 'xps'] },
 ];
 export const OFFICE_EXTS = OFFICE_GROUPS.flatMap((g) => g.exts);
@@ -79,7 +85,7 @@ export const CODE_EXTS = Object.keys(CODE_LANG);
  * 当前**能打开**的扩展名。目录树的灰显判定、计数口径、点击拦截都读这一份，
  * 不各自维护。
  */
-export const OPENABLE_EXTS = [...MD_EXTS, ...IMAGE_EXTS, ...CODE_EXTS, ...MEDIA_EXTS];
+export const OPENABLE_EXTS = [...MD_EXTS, ...IMAGE_EXTS, ...CODE_EXTS, ...MEDIA_EXTS, ...PDF_EXTS];
 
 /** 扩展名转义：拼进正则前处理 `.` `+` `#` 这类有特殊含义的字符，避免将来加扩展名时踩坑。 */
 const escExt = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -91,6 +97,7 @@ const officeGroup = OFFICE_EXTS.map(escExt).join('|');
 const imageGroup = IMAGE_EXTS.map(escExt).join('|');
 const videoGroup = VIDEO_EXTS.map(escExt).join('|');
 const mediaGroup = MEDIA_EXTS.map(escExt).join('|');
+const pdfGroup = PDF_EXTS.map(escExt).join('|');
 
 /** 路径结尾是受支持扩展名：`foo.md` / `FOO.MARKDOWN` 为真。 */
 const PATH_RE = new RegExp(`\\.(${extGroup})$`, 'i');
@@ -113,6 +120,7 @@ const IMAGE_RE = new RegExp(`\\.(${imageGroup})$`, 'i');
 /** 路径结尾是音视频扩展名。 */
 const MEDIA_RE = new RegExp(`\\.(${mediaGroup})$`, 'i');
 const VIDEO_RE = new RegExp(`\\.(${videoGroup})$`, 'i');
+const PDF_RE = new RegExp(`\\.(${pdfGroup})$`, 'i');
 
 /** 链接 href 指向本地音视频（可带 `#` 片段，写法与 isMarkdownHref 同口径）。 */
 const MEDIA_HREF_RE = new RegExp(`\\.(${mediaGroup})(\\#.*)?$`, 'i');
@@ -166,6 +174,11 @@ export function isVideo(path) {
   return VIDEO_RE.test(path);
 }
 
+/** 路径是否是一份 PDF；走独立查看器分支（PDF.js 渲染），不读文本、不进 markdown 管线。 */
+export function isPdf(path) {
+  return PDF_RE.test(path);
+}
+
 /** href 是否指向本地音视频（正文链接点击后开媒体标签）。 */
 export function isMediaHref(href) {
   return MEDIA_HREF_RE.test(href);
@@ -173,11 +186,11 @@ export function isMediaHref(href) {
 
 /**
  * 当前标签是否属于「有可读文本」的一类：Markdown / 代码 / 内置页都是，
- * 图片与音视频都不是。搜索、大纲、设置项置灰这些守卫统一读它——
+ * 图片、音视频与 PDF 都不是。搜索、大纲、设置项置灰这些守卫统一读它——
  * 每加一种非文本标签就只改这一处，不会漏掉散落各文件里的 `isImage` 判断。
  */
 export function isTextTab(path) {
-  return !isImage(path) && !isMedia(path);
+  return !isImage(path) && !isMedia(path) && !isPdf(path);
 }
 
 /**

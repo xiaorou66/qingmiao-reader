@@ -278,6 +278,59 @@ s = await load({
 });
 eq(s.session.tabs.length, 1, '同一路径不同写法在加载时去重');
 
+// 视图状态（缩放 / 阅读位置 / 缩略图栏展开状态）随标签落盘：重启后交回查看器恢复。
+// 读入逐项校验：坏值宁可丢弃按默认打开，也不能带坏数据进查看器让标签打不开。
+console.log('\n[视图状态的存取与校验]');
+const PDFP = 'C:/n/Sample.pdf';
+const IMGP = 'C:/n/pics/logo.png';
+const IMG_VIEW = { path: IMGP, scale: 1.5, tx: 12, ty: -8, mode: 'free', auto: false, natW: 800, natH: 600 };
+s = await load({
+  version: CONFIG_VERSION,
+  session: {
+    root: 'C:/n',
+    tabs: [
+      { path: PDFP, title: 'Sample.pdf', pdfThumbsOpen: true,
+        pdfView: { fit: false, scale: 1.25, pos: { idx: 3, ratio: 0.4 } } },
+      { path: IMGP, title: 'logo.png', imgView: IMG_VIEW },
+    ],
+    active: PDFP,
+  },
+});
+let vsnap = snapshot();
+eq(vsnap.session.tabs[0].pdfView, { fit: false, scale: 1.25, pos: { idx: 3, ratio: 0.4 } }, 'PDF 视图状态写入快照（往返一致）');
+eq(vsnap.session.tabs[0].pdfThumbsOpen, true, '缩略图栏展开状态写入快照');
+eq(vsnap.session.tabs[1].imgView, IMG_VIEW, '图片视图状态写入快照（往返一致）');
+
+// 没设过视图状态 / 缩略图栏收起的标签：不写多余字段（存档不膨胀，老版本程序也能照读）
+s = await load({ version: CONFIG_VERSION, session: { root: 'C:/n', tabs: [{ path: 'C:/n/a.md' }], active: 'C:/n/a.md' } });
+vsnap = snapshot();
+eq(Object.keys(vsnap.session.tabs[0]), ['path', 'title', 'root'], '未设过：快照里只有基础字段');
+eq(s.session.tabs[0].pdfView, null, '老存档没字段：PDF 视图为空（按默认打开）');
+eq(s.session.tabs[0].imgView, null, '老存档没字段：图片视图为空');
+eq(s.session.tabs[0].pdfThumbsOpen, false, '老存档没字段：缩略图栏默认收起');
+
+// 越界夹紧 / 坏值丢弃
+s = await load({ version: CONFIG_VERSION, session: { root: 'C:/n', tabs: [
+  { path: PDFP, pdfView: { fit: false, scale: 99, pos: { idx: 2, ratio: 9 } } },
+] } });
+eq(s.session.tabs[0].pdfView, { fit: false, scale: 4, pos: { idx: 2, ratio: 1 } }, 'PDF 视图越界：比例夹到 400% / 位置比例夹到 1');
+s = await load({ version: CONFIG_VERSION, session: { root: 'C:/n', tabs: [
+  { path: PDFP, pdfView: { fit: true, scale: 'abc' } },
+  { path: 'C:/n/b.pdf', pdfView: 'broken' },
+  { path: 'C:/n/c.pdf', pdfView: { fit: true, scale: 1, pos: { idx: -1, ratio: 0.5 } } },
+] } });
+eq(s.session.tabs[0].pdfView, null, 'PDF 视图非法比例：整个丢弃');
+eq(s.session.tabs[1].pdfView, null, 'PDF 视图不是对象：丢弃');
+eq(s.session.tabs[2].pdfView, { fit: true, scale: 1, pos: null }, '位置索引为负：只丢 pos，缩放保留');
+s = await load({ version: CONFIG_VERSION, session: { root: 'C:/n', tabs: [
+  { path: IMGP, imgView: { path: 'C:/n/other.png', scale: 2, mode: 'free', natW: 10, natH: 10 } },
+  { path: 'C:/n/pics/b.png', imgView: { path: 'C:/n/pics/b.png', scale: 2, mode: 'weird' } },
+  { path: 'C:/n/pics/c.png', imgView: { path: 'C:/n/pics/c.png', scale: 2, mode: 'free', natW: 'x' } },
+] } });
+eq(s.session.tabs[0].imgView, null, '图片视图路径与标签不一致：丢弃（不把别的图的缩放带过来）');
+eq(s.session.tabs[1].imgView, null, '图片视图未知模式：丢弃');
+eq(s.session.tabs[2].imgView, { path: 'C:/n/pics/c.png', scale: 2, tx: 0, ty: 0, mode: 'free', auto: false, natW: 0, natH: 0 }, '图片视图坏尺寸记 0，其余字段保留');
+
 // 主题 id 白名单必须与 theme.js 的 THEMES 对齐——两边各写一份，漂移了就是「选了主题没反应」
 const themeSrc = fs.readFileSync(path.join(ROOT, 'ui/js/theme.js'), 'utf8');
 const themeIds = [...themeSrc.matchAll(/id:\s*'([a-z]+)'/g)].map((m) => m[1]);

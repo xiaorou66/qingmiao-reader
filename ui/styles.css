@@ -34,12 +34,16 @@
 :root,
 [data-theme="light"] {
   --bg: #FFFFFF;
-  --media-bg: #E6E8EB;       /* 音视频查看器底色：比 --bg 深两档、中性低饱和（S 11%），与标签栏(--surface-2)拉开层次又不发蓝 */
+  --pdf-bg: #DCDFE4;         /* PDF 查看器底色：纸页恒为纯白，底必须压得够深才分得出边界；上接标签栏(--surface-2 #EFF1F4)要一眼有别，取 --border 与 --border-strong 之间同色相中性灰（音视频查看器复用同一底色） */
   --surface: #F7F8FA;
   --surface-2: #EFF1F4;
   --hover: #ECEEF2;
+  --tb-hover: #E2E6ED;       /* 顶栏图标按钮 hover 底：比 --hover 深一档，在 --surface 上才看得出反应 */
+  --tb-active: #D3D9E4;      /* 顶栏图标按钮 active 底：比 hover 再深一档 */
   --border: #E4E6EA;
   --border-strong: #D3D6DC;
+  --tab-sep: #D3D6DC;        /* 标签分隔线深线（浅色下同 --border-strong）；右侧配 --tab-sep-hi 高光成凹刻 */
+  --tab-sep-hi: #FFFFFF;     /* 标签分隔线右侧高光：比标签栏底色 --surface-2 亮一档，和深分隔线组成凹刻立体感 */
   --text: #1D2126;
   --text-2: #59606A;
   --text-3: #8A919B;
@@ -75,12 +79,16 @@
 
 [data-theme="dark"] {
   --bg: #1B1E23;
-  --media-bg: #131519;       /* 深色主题向下压深一档，接近影院感 */
+  --pdf-bg: var(--bg);       /* PDF 查看器底色：深色主题暂沿用页面底色，待单独配色（音视频查看器复用同一底色） */
   --surface: #202429;
   --surface-2: #282D33;
   --hover: #2C3138;
+  --tb-hover: #363C46;       /* 深色主题顶栏 hover 底：比 --hover 亮一档，压在 --surface 上才看得出反应 */
+  --tb-active: #434B57;      /* 深色主题顶栏 active 底：比 hover 再亮一档 */
   --border: #31363D;
   --border-strong: #3D434B;
+  --tab-sep: #16191D;        /* 深色主题分隔线要比底色更暗才刻得出来（#3D434B 与高光几乎同色，没有立体感） */
+  --tab-sep-hi: #454D57;     /* 深色主题高光：比 --surface-2 #282D33 亮两档，和深线拉开对比 */
   --text: #E6E9EE;
   --text-2: #A7AFB9;
   --text-3: #7B838E;
@@ -113,12 +121,16 @@
 
 [data-theme="green"] {
   --bg: #EAF2E8;
-  --media-bg: #CDD9CC;       /* 护眼绿：压暗同时降饱和（S 22%→15%），比标签栏(--surface-2 #D8E5D6)更深且不显旧 */
+  --pdf-bg: var(--bg);       /* PDF 查看器底色：护眼绿暂沿用页面底色，待单独配色（音视频查看器复用同一底色） */
   --surface: #E2ECE0;
   --surface-2: #D8E5D6;
   --hover: #CFDDCD;
+  --tb-hover: #BFD3BC;       /* 顶栏图标按钮 hover 底：比 --hover 深一档 */
+  --tb-active: #ADC9A8;      /* 顶栏图标按钮 active 底：比 hover 再深一档 */
   --border: #C6D6C4;
   --border-strong: #B3C7B1;
+  --tab-sep: #B3C7B1;        /* 标签分隔线深线（护眼绿下同 --border-strong） */
+  --tab-sep-hi: #EEF7ED;     /* 护眼绿高光：比 --surface-2 #D8E5D6 亮一档 */
   --text: #26332A;
   --text-2: #4C5E52;
   --text-3: #74877A;
@@ -151,12 +163,16 @@
 
 [data-theme="paper"] {
   --bg: #F7F1E3;
-  --media-bg: #E0D7C6;       /* 暖纸：压暗同时降饱和（S 38%→30%），比标签栏(--surface-2 #E9DFC9)更深且不显脏 */
+  --pdf-bg: var(--bg);       /* PDF 查看器底色：暖纸暂沿用页面底色，待单独配色（音视频查看器复用同一底色） */
   --surface: #F1E9D7;
   --surface-2: #E9DFC9;
   --hover: #E0D5BC;
+  --tb-hover: #D5C5A4;       /* 顶栏图标按钮 hover 底：比 --hover 深一档 */
+  --tb-active: #C8B48D;      /* 顶栏图标按钮 active 底：比 hover 再深一档 */
   --border: #DCCFB4;
   --border-strong: #C9B999;
+  --tab-sep: #C9B999;        /* 标签分隔线深线（暖纸下同 --border-strong） */
+  --tab-sep-hi: #F8F2E3;     /* 暖纸高光：比 --surface-2 #E9DFC9 亮一档 */
   --text: #3A332A;
   --text-2: #6B6152;
   --text-3: #93887A;
@@ -232,7 +248,8 @@ input { font: inherit; color: inherit; }
   gap: 8px;
   padding: 0 10px;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  /* 区域分隔线统一用 --border-strong：比内容级 --border 深一档，与 PDF 工具条上下边线同深 */
+  border-bottom: 1px solid var(--border-strong);
   user-select: none;
 }
 /* 路径框容器：承接原 input 的 flex，X 按钮绝对定位在其右端 */
@@ -260,7 +277,7 @@ input { font: inherit; color: inherit; }
   user-select: text;
   transition: border-color .12s;
 }
-.root-name:hover { border-color: var(--border); }
+.root-name:hover { border-color: var(--border-strong); }
 .root-name:focus { border-color: var(--accent); }
 .root-name::placeholder { color: var(--text-3); font-size: 12px; }
 /* X 出现时（has-path）再往左让出星标的位置：X 在左、星标在右 */
@@ -276,13 +293,16 @@ input { font: inherit; color: inherit; }
   display: none;
   align-items: center; justify-content: center;
   border: 0;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-3);
   cursor: pointer;
 }
 .root-wrap.has-path .root-clear { display: inline-flex; }
 .root-clear .ico { width: 14px; height: 14px; flex: 0 0 auto; }
-.root-clear:hover { color: var(--text); }
+/* hover / active 与星标（及顶栏图标按钮）同款底色：--tb-hover / --tb-active */
+.root-clear:hover { color: var(--text); background: var(--tb-hover); }
+.root-clear:active { background: var(--tb-active); }
 /* 路径栏收藏星标：固定在路径框最右端（X 在其左侧），有路径才显示；
    细线 + 浅一档颜色，视觉比右上角收藏夹图标轻 */
 .root-star {
@@ -302,8 +322,9 @@ input { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .root-star[hidden] { display: none; }
-.root-star .ico { width: 14px; height: 14px; }
-.root-star:hover { color: var(--text); background: var(--hover); }
+.root-star .ico { width: 16px; height: 16px; }
+.root-star:hover { color: var(--text); background: var(--tb-hover); }
+.root-star:active { background: var(--tb-active); }
 /* 已收藏的实心星标淡一档：不另设颜色变量，用 opacity 相对自身变淡，四套主题自动适配；
    hover 时恢复满不透明，保留交互反馈 */
 .root-star.is-fav { color: var(--text-2); opacity: .7; }
@@ -320,14 +341,16 @@ input { font: inherit; color: inherit; }
   /* 左侧直角，与输入框右侧直角拼成一条连续边框 */
   border-radius: 0 var(--radius) var(--radius) 0;
   background: var(--bg);
-  color: var(--text-2);
+  color: var(--text-3);
   outline: none;
   transition: border-color .12s, background .12s, color .12s;
 }
-/* hover 与路径框 hover 一致（边框 --border），再加与右上角图标同款的 hover 底色；
+/* hover：边框与 PDF 工具条按钮同档 --border-strong（原 --border 浅一档），再加与右上角图标同款的 hover 底色；
    激活/聚焦时边框与输入框激活色一致（--accent）。 */
-.path-go:hover { border-color: var(--border); background: var(--hover); color: var(--text); }
+.path-go:hover { border-color: var(--border-strong); background: var(--hover); color: var(--text); }
 .path-go:focus, .path-go:active { border-color: var(--accent); }
+/* 路径箭头图标比通用 .ico 大 2px（18 → 20px）：细线箭头在 18px 下偏小，放大后与路径框、相邻 20px 图标协调 */
+.path-go .ico { width: 20px; height: 20px; flex: 0 0 auto; }
 /* 顶栏占位：路径框与右侧图标组之间的固定留白。
    16px → 7px：「刷新」与「收藏」之间新增一条 .tb-sep（自身 1px + 顶栏 gap 8px = 9px），
    这里减掉同样的 9px，使路径框与箭头按钮的宽度 / 位置与改动前完全一致。
@@ -357,7 +380,8 @@ input { font: inherit; color: inherit; }
 /* 「打开文件」与右侧路径框间距：顶栏 gap 8px + margin-right 2px → 10px。
    .root-wrap 是 flex:1，会吸收这 2px，路径框右端 / 箭头按钮 / 右侧图标组位置不变。 */
 #btn-file { margin-right: 2px; }
-.tb-btn:hover { background: var(--hover); color: var(--text); }
+.tb-btn:hover { background: var(--tb-hover); color: var(--text); }
+.tb-btn:active { background: var(--tb-active); }
 .tb-btn.is-off { color: var(--text-3); }
 /* 收起态图标 hover 也要变色：is-off 的特性与 :hover 相同且写在后面，会覆盖 hover 颜色，这里用更高特异性扳回 */
 .tb-btn.is-off:hover { color: var(--text); }
@@ -367,7 +391,7 @@ input { font: inherit; color: inherit; }
 .tb-btn:disabled { color: var(--text-3); cursor: default; }
 .tb-btn:disabled:hover { background: transparent; color: var(--text-3); }
 /* 右上角收藏星标比其它顶栏图标大 2px（通用 .ico 18px → 20px），让圆角尖角更清楚。
-   只作用于 #btn-fav，其它顶栏图标与路径栏星标 (.root-star .ico 14px) 均不受影响。
+   只作用于 #btn-fav，其它顶栏图标与路径栏星标 (.root-star .ico 16px) 均不受影响。
    必须 flex:0 0 auto：.tb-btn 是 30px 宽 + 默认 padding 6px 的 inline-flex，内容区只剩 18px，
    svg 默认 flex-shrink:1 会把 20px 压回 18px（视觉上等于没变大）。 */
 #btn-fav .ico { width: 20px; height: 20px; flex: 0 0 auto; }
@@ -389,7 +413,7 @@ input { font: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-strong);
   overflow: hidden;
   /* 整栏收起：宽度归零 + 过渡，不是 display:none（DEV 7.7） */
   transition: flex-basis .18s ease, width .18s ease;
@@ -406,7 +430,11 @@ input { font: inherit; color: inherit; }
   margin-right: -2px;
   cursor: col-resize;
   background: transparent;
-  z-index: 2;
+  /* 必须压过 #main 内的 z-index 层级：.pv-bar 同为 z-index:2 且在 DOM 更后，会盖住拖拽条右侧那 2px，
+     导致悬停/拖拽时的竖条在 PDF 工具条这一段被截断。position:relative 确保独立堆叠上下文；
+     10 仍低于 .panel(50)/.modal(90)/.ctx-menu(95)/.lightbox(120)，不会压到浮层之上 */
+  position: relative;
+  z-index: 10;
 }
 #splitter:hover, #splitter.is-drag { background: var(--accent-border); }
 #sidebar.is-collapsed + #splitter { display: none; }
@@ -418,7 +446,7 @@ input { font: inherit; color: inherit; }
 .scroller-wrap { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
 
 /* ── 目录树 ─────────────────────────────────────────────── */
-.tree-filter { padding: 10px; border-bottom: 1px solid var(--border); }
+.tree-filter { padding: 10px; border-bottom: 1px solid var(--border-strong); }
 .filter-row { display: flex; align-items: center; gap: 6px; }
 .filter-wrap { position: relative; flex: 1 1 auto; min-width: 0; }
 /* 目录刷新按钮：与筛选框同高，未打开目录时置灰 */
@@ -427,21 +455,23 @@ input { font: inherit; color: inherit; }
   width: 28px; height: 28px;
   padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text-3);
   cursor: pointer;
-  transition: border-color .12s, color .12s;
+  transition: background-color .12s, border-color .12s, color .12s;
 }
-.tree-refresh:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+/* hover / active 与标签左右箭头 .tab-scroll 三色一致（底/描边/字色），禁用时不响应 */
+.tree-refresh:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.tree-refresh:active:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
 .tree-refresh:disabled { opacity: .45; cursor: default; }
-.tree-refresh .ico { width: 14px; height: 14px; flex: 0 0 auto; }
+.tree-refresh .ico { width: 16px; height: 16px; flex: 0 0 auto; }
 #filter {
   width: 100%;
   height: 28px;
   padding: 0 30px 0 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg);
   outline: none;
@@ -529,7 +559,7 @@ input { font: inherit; color: inherit; }
 .tree-stat {
   flex: 0 0 auto;
   padding: 11px 10px 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-strong);
   color: var(--text-3);
   font-size: 12px;
   line-height: 1.8;
@@ -543,11 +573,11 @@ input { font: inherit; color: inherit; }
   overflow-x: auto;
   overflow-y: hidden;
   background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
   scrollbar-width: none;
 }
 #tabs::-webkit-scrollbar { display: none; }
-/* 滚动区尾部留白：等于右箭头宽度(34px)。滚到最右端时右箭头隐藏，此留白露出来，
+/* 滚动区尾部留白 34px（右箭头占位 4+28=32px 再多 2px）。滚到最右端时右箭头隐藏，此留白露出来，
    让最后一个标签不紧贴右边缘，避免连点箭头后惯性误点到它的关闭按钮。 */
 #tabs::after {
   content: '';
@@ -555,36 +585,45 @@ input { font: inherit; color: inherit; }
   align-self: stretch;
 }
 
-/* 标签栏两端浮动滚动按钮：absolute 浮在标签栏上方，遮挡下方标签；无溢出时隐藏 */
+/* 标签栏两端浮动滚动按钮：absolute 浮在标签栏上方，遮挡下方标签；无溢出时隐藏。
+   独立圆形方钮（去掉原来的渐变背景）：白底 --bg + 四边框 --border-strong + 圆角 50% + 轻阴影，
+   和 PDF 工具条按钮同款交互；hover = 强调浅底 + 强调描边 + 深字，active = 实心强调色反白
+   （三态色值同 .iv-bar button，阴影只在 hover 保留、active 去掉） */
 .tab-scroll {
   position: absolute;
-  top: 0;
+  top: 4px;
   z-index: 4;
-  width: 34px;
-  height: var(--tabs-h);
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 0;
-  background: var(--border);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--bg);
   color: var(--text-2);
   cursor: pointer;
+  transition: background-color .12s, border-color .12s, color .12s;
+  box-shadow: 0 2px 2px rgba(0, 0, 0, .12);
 }
 .tab-scroll[hidden] { display: none; }
-.tab-scroll:hover { color: var(--text); }
-.tab-scroll-l {
-  left: 0;
-  background: linear-gradient(to right, var(--border) 66%, transparent);
+.tab-scroll:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
 }
-.tab-scroll-r {
-  right: 0;
-  background: linear-gradient(to left, var(--border) 66%, transparent);
+.tab-scroll:active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  box-shadow: none;
 }
-.tab-scroll .ico { width: 20px; height: 20px; }
-/* 箭头图标相对按钮背景各挪 3px：左键向左(-3px)、右键向右(+3px)；translateX 写在 rotate 前=后应用，位移方向按屏幕坐标、不被旋转带反 */
-.tab-scroll-l .ico { transform: translateX(-3px) rotate(180deg); }
-.tab-scroll-r .ico { transform: translateX(3px); }
+.tab-scroll-l { left: 4px; }
+.tab-scroll-r { right: 4px; }
+/* 箭头用与 .pv-bar 同形的 chevron 符号，但走专用细一档 `chevron-l-thin` / `chevron-r-thin`（线宽 2.8，3.2 偏粗）；
+   图标 18px：比最初 20px 的细箭头 i-chevron 略醒目，又不会顶满 28px 方钮 */
+.tab-scroll .ico { width: 18px; height: 18px; display: block; }
 
 .tab {
   flex: 0 0 auto;
@@ -593,11 +632,17 @@ input { font: inherit; color: inherit; }
   align-items: center;
   gap: 6px;
   padding: 0 6px 0 12px;
-  border-right: 1px solid var(--border);
+  /* 标签分隔线：--tab-sep 深线（浅色/绿/纸同 --border-strong；深色主题单独取更暗的 #16191D 才刻得出凹槽） */
+  border-right: 1px solid var(--tab-sep);
+  border-left: 1px solid transparent;   /* 后一个标签的高光边；第一个标签透明占位，宽度一致 */
   color: var(--text-2);
   cursor: default;
   user-select: none;
 }
+/* 凹刻立体感：深线（前一个标签的 border-right）右侧紧贴后一个标签的 1px 高光 border-left，比标签栏底色亮一档。
+   必须用真实 border 而不是 absolute 伪元素：1px 伪元素在 125%/150% 缩放下会随亚像素相位变成 1 或 2 物理像素
+   （标签宽度由文字量出、多为小数，各边界相位不同 → 看着前几个细、后几个粗）；border 按设备像素统一取整。 */
+.tab + .tab { border-left-color: var(--tab-sep-hi); }
 .tab:hover { background: var(--hover); }
 .tab.is-active { background: var(--bg); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
 .tab .ttitle { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -638,6 +683,21 @@ input { font: inherit; color: inherit; }
 .bar .bar-btn:hover { background: var(--hover); }
 .bar-err { background: var(--quote-bg); border-bottom-color: var(--border-strong); }
 .bar-err .bar-ico { color: var(--hl-deletion); }
+/* 错误条关闭按钮：与网络提示层同一个 X（最右、无边框，hover 红）。
+   缺失文件的错误条原先只有「重试」，关掉那个标签后错误条没处可消，只能挂着 */
+#errbar .bar-btn[data-err="close"] {
+  margin-left: auto;
+  margin-right: -22px;        /* 与搜索条 / 网络提示层一致：在右内边距内再往右挪 22px */
+  width: 28px; height: 26px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-2);
+}
+#errbar .bar-btn[data-err="close"] .ico { width: 16px; height: 16px; }
+#errbar .bar-btn[data-err="close"]:hover { background: var(--danger-soft); color: var(--hl-deletion); }
+#errbar .bar-btn[data-err="close"]:active { background: var(--danger-soft); color: var(--danger-strong); }
 
 /* 大文档分块渲染进度条：只在块数 > 1 时出现，渲染完立即消失，
    不是错误提示，所以底色用中性的 surface，不用 accent-soft 抢注意力 */
@@ -751,24 +811,37 @@ input { font: inherit; color: inherit; }
   border-radius: 50%;
   background: var(--surface);
   color: var(--text-2);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
   cursor: pointer;
   opacity: 0;
   visibility: hidden;
   transform: translateY(6px);
   /* 隐藏时 visibility 延迟 300ms 切换，让 opacity 渐隐播完再真正隐藏；显示时 visibility 立即恢复 */
-  transition: opacity .3s ease, transform .3s ease, visibility 0s linear .3s, color .12s, background .12s;
+  transition: opacity .3s ease, transform .3s ease, visibility 0s linear .3s, color .12s, background .12s, border-color .12s;
 }
 .back-top.is-visible {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
-  transition: opacity .3s ease, transform .3s ease, visibility 0s, color .12s, background .12s;
+  transition: opacity .3s ease, transform .3s ease, visibility 0s, color .12s, background .12s, border-color .12s;
 }
-.back-top:hover { color: var(--text); background: var(--hover); }
-/* 按下态与图片翻页箭头 .iv-nav:active 同色：强调色浅底 + 强调色图标 */
-.back-top:active { color: var(--accent); background: var(--accent-soft); transform: translateY(0) scale(.94); transition: transform .12s ease, color .12s, background .12s; }
-.back-top .ico { width: 22px; height: 22px; transform: rotate(-90deg); }
+/* hover / active：与图片翻页箭头 .iv-nav 同款三色（hover 强调浅底 + 强调描边 + 深字；
+   active 实心强调色反白），但浮钮的阴影在三态下都保留——不加 box-shadow 覆盖，沿用上面的常态值 */
+.back-top:hover {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.back-top:active {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: translateY(0) scale(.94);
+  transition: transform .12s ease, color .12s, background .12s, border-color .12s;
+}
+/* 回顶箭头改用专用上箭头符号 i-chevron-up（横向宽 14.4 单元、线宽 2.8，原细箭头 6×12 / 线宽 2 太细）；
+   28px / 3.4 偏大偏粗，24px 仍偏大，收到 22px；符号本身朝上，不需要 rotate(-90deg) */
+.back-top .ico { width: 22px; height: 22px; }
 
 #doc {
   width: clamp(700px, 100%, 1660px);  /* 下限 840→700：展开大纲(220)时净宽仅 702，840 会顶出横向滚动条 */
@@ -1203,7 +1276,9 @@ body.is-dragover::after {
   background: transparent; color: var(--text-3);
   cursor: pointer;
 }
-.fav-clear:hover:not(:disabled) { color: var(--hl-deletion); background: var(--hover); }
+/* hover / active 底色与顶栏图标按钮一致（--tb-hover / --tb-active）；hover 字色保留危险红 */
+.fav-clear:hover:not(:disabled) { color: var(--hl-deletion); background: var(--tb-hover); }
+.fav-clear:active:not(:disabled) { background: var(--tb-active); }
 .fav-clear:disabled { opacity: .35; cursor: default; }
 .fav-clear .ico { width: 16px; height: 16px; }
 .fav-list { display: flex; flex-direction: column; }
@@ -1230,7 +1305,7 @@ body.is-dragover::after {
 .fav-item:hover .fav-edit, .fav-edit:focus-visible { opacity: 1; pointer-events: auto; }
 .fav-del:hover { color: var(--hl-deletion); background: var(--bg); }
 .fav-edit:hover { color: var(--accent); background: var(--bg); }
-.fav-del .ico, .fav-edit .ico { width: 12px; height: 12px; }
+.fav-del .ico, .fav-edit .ico { width: 14px; height: 14px; }
 .fav-empty { padding: 14px 8px; font-size: 12px; line-height: 1.8; color: var(--text-3); text-align: center; }
 .fav-hint {
   margin-top: 6px; padding: 8px 4px 2px;
@@ -1336,7 +1411,9 @@ body.is-dragover::after {
 /* ── 轻提示 ─────────────────────────────────────────────── */
 .toast {
   position: fixed;
-  left: 50%;
+  /* 默认以窗口居中；图片预览期间 imageview.js 写入 --toast-dx，
+     把水平中心挪到图片容器中心（左目录栏展开时窗口中心在视觉上偏左）。其它场景变量为空，退化为 0px 不动 */
+  left: calc(50% + var(--toast-dx, 0px));
   top: 26%;
   transform: translate(-50%, -50%);
   max-width: 70vw;
@@ -1538,7 +1615,7 @@ body.is-dragover::after {
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  box-shadow: 0 0px 8px rgba(0, 0, 0, .12);
+  box-shadow: 0 2px 2px rgba(0, 0, 0, .12);
   pointer-events: none;
 }
 .iv-info:empty { display: none; }
@@ -1560,27 +1637,27 @@ body.is-dragover::after {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
+  /* 按钮间距与 PDF 工具条 .pv-bar 一致（gap 8px、分隔线两侧 margin 7px） */
+  gap: 8px;
+  padding: 10px 20px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  border-radius: 8px;
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
 }
 .iv-bar[hidden] { display: none; }
-/* 按钮默认就有底色与描边：纯文字按钮在工具条上读不出「可点」，
-   用户只有鼠标移上去才知道能按。三档反馈由浅到深：默认（灰底）→ hover（强调浅底 + 实色描边）
-   → 选中（再加内描边）→ 按下（强调色实底反色）。 */
+/* 按钮默认底色/描边与 PDF 工具条 .pv-bar 按钮一致（白底 --bg + 深描边 --border-strong），
+   不再是 --surface-2 灰底。hover / 选中 / 按下沿用下方三档规则，图片与 PDF 共用（PDF 的条同时带 .iv-bar 类） */
 .iv-bar button {
   /* 不参与收缩、也不折字：按钮文字被压成两行是挤压的第一症状，
      宁可整块换到下一行（容器 flex-wrap），也不能把「适应窗口」拆成两行。 */
   flex: 0 0 auto;
   white-space: nowrap;
-  padding: 6px 14px;
+  padding: 4px 14px;
   font-size: 14px;
   color: var(--text-2);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   cursor: pointer;
 }
@@ -1591,12 +1668,12 @@ body.is-dragover::after {
   border-color: var(--accent);
   color: var(--text);
 }
-/* 选中态（当前生效的模式）：实色描边 + 内描边，比 hover 更重一档 */
+/* 选中态（当前生效的模式）：只换底色、描边色与文字色，不再叠一层 inset 内描边——
+   在 28×24 的小图标按钮上会让边框视觉粗一倍，过重（图片 / PDF 工具条统一） */
 .iv-bar button.is-on {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .iv-bar button.is-on:hover { color: var(--text); }
 /* 按下：整块反色（强调色实底 + 白字），点击瞬间有明确落点。
@@ -1608,19 +1685,77 @@ body.is-dragover::after {
   color: #fff;
   box-shadow: none;
 }
-.iv-pct { flex: 0 0 auto; min-width: 56px; text-align: center; font-size: 14px; color: var(--text-3); }
-.iv-sep { flex: 0 0 auto; width: 1px; height: 22px; background: var(--border-strong); margin: 0 4px; }
-.iv-pos { flex: 0 0 auto; min-width: 64px; text-align: center; font-size: 14px; color: var(--text-3); }
+/* 百分比输入框（与 PDF 工具条 .pv-pct 同一交互：可输数值、回车/失焦提交、Esc 还原、范围 25–800%）：
+   按图片工具条 28px 按钮高度对齐，白底深描边与 PDF 输入框同款；宽度容得下「100%」与「800%」
+   宽度取 65px（非 64px）：让两条分隔线的间距 = 180 CSS px（4 的倍数），100/125/150/175% 缩放下都乘得整数，
+   避免 1px 细线在两处因物理像素对齐取整不一致而一粗一细 */
+.iv-pct {
+  flex: 0 0 auto;
+  width: 65px;
+  height: 28px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  outline: none;
+}
+.iv-pct:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* 1:1 与 +/- 改用与 PDF 工具条同一套 SVG 图标（i-actual / i-minus / i-plus）：
+   纯文字「−」「+」笔画太细、和字体粗细随字号变化，图标线宽在各主题下一致。
+   高度与相邻文字按钮对齐（见 .iv-ico-btn），不随窄容器档的 padding 变化。 */
+.iv-bar button.iv-ico-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 28px;
+  padding: 0;
+}
+.iv-ico { width: 16px; height: 16px; display: block; }
+/* 加减号笔划 3.2 比较粗，16px 在 36×32 的按钮里显得偏小；放大到 18px 与适应窗口/还原图标协调 */
+.iv-ico-btn[data-iv="in"] .iv-ico,
+.iv-ico-btn[data-iv="out"] .iv-ico { width: 18px; height: 18px; }
+/* 1:1 的「1•1」字形本身占 viewBox 较窄（数字高约 9.2/24），16px 时显得比加减号小一圈；
+   按扭区 36×32 够大，放大到 22px 与 16px 的加减号视觉高度相当 */
+.iv-ico-btn[data-iv="one"] .iv-ico { width: 22px; height: 22px; }
+/* 适应窗口图标横宽、线宽 2.6 比加减号细，16px 时发虚；18px 与相邻图标视觉分量一致。
+   还原（四角括号 + 中心方框）细节多，同样用 18px 否则方框与括号的间隙会糊在一起 */
+.iv-ico-btn[data-iv="fit"] .iv-ico,
+.iv-ico-btn[data-iv="reset"] .iv-ico { width: 18px; height: 18px; }
+.iv-sep { flex: 0 0 auto; width: 1px; height: 18px; background: var(--border-strong); margin: 0 7px; }
+.iv-pos { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--text-3); white-space: nowrap; }
+/* 序号输入框：与百分比输入框同款白底深描边，高度对齐 28px 按钮 */
+.iv-pageno {
+  width: 42px;
+  height: 28px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  outline: none;
+}
+.iv-pageno:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 /* 窄容器换档：按 .imgview 的宽度判断，而不是窗口宽度——
    左侧目录树与右侧大纲都会吃掉宽度，窗口够宽但图片区很窄时，视口媒体查询会判错。
    540px 是「默认尺寸工具条（含位置计数约 527px）刚好放不下」的临界值。
    收掉分隔线、收紧内边距与字号后约 330–380px，仍放不下就整块换行（.iv-bar 已开 wrap）。 */
 @container (max-width: 540px) {
   .iv-bar { gap: 4px; padding: 6px 8px; }
-  .iv-bar button { padding: 5px 9px; font-size: 13px; }
+  .iv-bar button { padding: 3px 9px; font-size: 13px; }
+  /* 图标按钮高度跟随窄档文字按钮（13px 字号下实测 26px），否则会比左右按钮高 2px */
+  .iv-bar button.iv-ico-btn { width: 30px; height: 26px; }
   .iv-sep { display: none; }
-  .iv-pct { min-width: 46px; font-size: 13px; }
-  .iv-pos { min-width: 0; font-size: 13px; }
+  .iv-pct { width: 54px; height: 26px; font-size: 13px; }
+  .iv-pos { font-size: 13px; }
+  .iv-pageno { width: 36px; height: 26px; font-size: 13px; }
 }
 /* 翻页箭头：贴在正文区左右两侧，垂直居中。
    80px 是为了在「图片占满正文区」时仍然一眼找得到——34px 时箭头会被大图淹没，
@@ -1638,20 +1773,29 @@ body.is-dragover::after {
   justify-content: center;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  border-radius: 50%;
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
   color: var(--text-2);
   cursor: pointer;
   opacity: 0.85;
-  transition: opacity .12s, background .12s, color .12s, box-shadow .12s;
+  transition: opacity .12s, background .12s, border-color .12s, color .12s, box-shadow .12s;
 }
+/* hover / active 与工具条按钮 .iv-bar button 同款（底 / 描边 / 字色三条一致）：
+   hover = 强调浅底 + 强调描边 + 深字，按下 = 实心强调色反白。
+   阴影两态都保留原样（不写 box-shadow 覆盖，沿用 .iv-nav 常态的 0 3px 3px）——按下时去掉阴影会显得按钮突然塌下去。
+   opacity 是箭头独有的：平时 0.85 半透明，悬停才回 1（不让常驻箭头压住图片细节） */
 .iv-nav:not(:disabled):hover {
   opacity: 1;
-  background: var(--hover);
+  background: var(--accent-soft);
+  border-color: var(--accent);
   color: var(--text);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
 }
-.iv-nav:not(:disabled):active { background: var(--accent-soft); color: var(--accent); }
+.iv-nav:not(:disabled):active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
 /* 禁用态：到头 / 没有序列。必须一眼看得出不可点，否则用户会以为卡住了。
    主人实测后要求保留阴影（去掉阴影后禁用态在棋盘格底上几乎看不见），
    靠 0.5 透明度表达「不可点」，阴影只负责让它从图上浮起来。
@@ -1661,11 +1805,11 @@ body.is-dragover::after {
 .iv-nav:disabled {
   opacity: 0.5;
   cursor: default;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
 }
 .iv-nav svg { width: 36px; height: 36px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.iv-prev { left: 16px; }
-.iv-next { right: 16px; }
+.iv-prev { left: 14px; }
+.iv-next { right: 14px; }
 .iv-err {
   padding: 24px 32px;
   color: var(--text-2);
@@ -1673,7 +1817,7 @@ body.is-dragover::after {
   line-height: 1.7;
   text-align: center;
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
 }
 
@@ -1684,7 +1828,7 @@ body.is-dragover::after {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  background: var(--media-bg);   /* 媒体区比页面深一档（各主题单独定值，见主题块） */
+  background: var(--pdf-bg, var(--bg));   /* 与 PDF 查看器同一底色（复用 --pdf-bg，各主题见主题块） */
   /* 仅保留 1px 轻暗线定边界（浅色三主题）：纯黑 8% 半透明叠在底色上，自动继承底色色相、三主题对比一致；
      不用手配的灰/绿/黄，也不用 30px 内阴影（会压灰发闷）。
      画在背景之上、内容之下，视频/音频/信息条不受影响；不改布局尺寸。 */
@@ -1717,7 +1861,7 @@ body.is-dragover::after {
   height: auto;
   background: #000;
   border-radius: 6px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
 }
 .mv-audio {
   width: min(560px, 100%);
@@ -1750,12 +1894,260 @@ body.is-dragover::after {
 }
 .mv-err[hidden] { display: none; }
 
+/* ── PDF 查看器（pdfview.js） ───────────────────────────────
+   与 #imgview / #mediaview 同构：与 #scroller 并列占满正文区；滚动与缩放由
+   .pv-scroll 自己管，页面 canvas 由 JS 按需绘制、滚远释放。 */
+.pdfview {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--pdf-bg, var(--bg));   /* PDF 查看器底色：与页面白底拉开一档，纯白纸页才分得出边界（见主题令牌） */
+  display: flex;
+  flex-direction: column;
+  /* 窄容器换档（与 .imgview 共用下方 @container 规则） */
+  container-type: inline-size;
+}
+.pdfview[hidden] { display: none; }
+.pv-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 0 4px;
+  overscroll-behavior: contain;
+}
+.pv-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+/* 页占位的宽高由 JS 按缩放比写入；页面永远是纸白（深色主题下也是原件原样） */
+.pv-page {
+  position: relative;
+  flex: 0 0 auto;
+  margin: 0 0 12px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+  overflow: hidden;
+}
+[data-theme="dark"] .pv-page { box-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
+.pv-page.is-err::after {
+  content: '此页渲染失败';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.pv-canvas { display: block; }
+/* PDF 文字层（pdf.js TextLayer）：透明文字叠在 canvas 上，拖选 / 双击选词 / Ctrl+C 走浏览器
+   原生选区。只摘了 pdf_viewer.css 里 .textLayer 的核心规则（不整份搬 6800 行）；页内 span 用
+   百分比定位，字号 / 变换依赖 --total-scale-factor（由 pdfview.js 按当前页 scale 写在层元素上）。
+   只读 .pv-text 的选择器，与文档正文无交集。 */
+.pv-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: clip;
+  text-align: initial;
+  line-height: 1;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+  /* setLayerDimensions() 用 round(down, ... , var(--scale-round-x)) 写宽高：缺这两个变量会让
+     width/height 变成无效值（文字层塌成 0×0，命中测试只能点到下面的 canvas） */
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  /* 兜底值：TextLayer 构造器会按浏览器最小字号写内联 --min-font-size */
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pv-text span,
+.pv-text br {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.pv-text > :not(.markedContent):not(.endOfContent),
+.pv-text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+  z-index: 1;
+}
+.pv-text .markedContent { display: contents; }
+/* 选区挡板（pdf.js 官方 endOfContent）：平时收在文字层底边之外（高 0）；拖选时随
+   .selecting 撑满整层，让鼠标滑过行间空白时命中的是它而不是容器——选区停在上一行
+   末尾，不会闪一下多选后面一大段。宽高与 user-select 由脚本按需写入 */
+.pv-text .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pv-text.selecting .endOfContent { top: 0; }
+.pv-text span[role='img'] { user-select: none; cursor: default; }
+.pv-text ::selection {
+  background: rgba(0, 0, 255, .25);
+  background: color-mix(in srgb, AccentColor, transparent 75%);
+}
+.pv-text br::selection { background: transparent; }
+/* 加载 / 错误提示：占满容器居中一行，加载完即移除 */
+.pv-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-2);
+  text-align: center;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+/* PDF 工具条：沿用文档流底栏（不浮层，避免压住正文最后几行），但外形改为
+   「贴顶通栏」——与顶部标签栏同一套语言：同底色(--surface)、同高度(--tabs-h)、
+   --border-strong 分隔线，铺满正文区宽度、按钮居中；上下边线同色（上边线与正文区分开） */
+.pv-bar {
+  position: static;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: none;
+  min-height: calc(var(--tabs-h) + 8px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px 8px;
+  gap: 8px;
+  background: var(--surface);
+  border: none;
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+  box-shadow: none;
+  z-index: 2;
+}
+/* 紧凑档按钮/字号：整体高度由 .iv-bar 的 ~48px 收到 ~34px；窄容器档（.iv-bar 的 @container）
+   不再覆盖这里的按钮尺寸（本规则在文件中更靠后，同特异性后者胜） */
+.pv-bar button { padding: 3px 10px; font-size: 13px; color: var(--text-2); background: var(--bg); border-color: var(--border-strong); }
+.pv-bar button[data-pv="out"],
+.pv-bar button[data-pv="in"],
+.pv-bar button[data-pv="first"],
+.pv-bar button[data-pv="prev"],
+.pv-bar button[data-pv="next"],
+.pv-bar button[data-pv="last"],
+.pv-bar button[data-pv="fit"],
+.pv-bar button[data-pv="actual"],
+.pv-bar button[data-pv="thumbs"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+}
+.pv-ico { width: 16px; height: 16px; display: block; }
+.pv-bar .iv-sep { height: 16px; margin: 0 7px; }
+.pv-pos {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+/* 页码与缩放百分比两个输入框共用底样式；百分比框更宽（可输「400%」） */
+.pv-pageno,
+.pv-pct {
+  height: 24px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  outline: none;
+}
+.pv-pageno { width: 40px; }
+.pv-pct { width: 56px; }
+.pv-pageno:focus,
+.pv-pct:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+
 /* ── 滚动条 ─────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-3); border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-corner { background: transparent; }  /* 横竖滚动条交叉角，去掉默认白块 */
+/* PDF 查看器底色比页面白底深一档：全局滑块色 --border-strong 压在 --pdf-bg 上只差几级，肉眼几乎看不见。
+   在 PDF 滚动区单独提一档到 --text-3（悬停 --text-2），四套主题各自协调、不硬编码灰度。
+   只改 background-color 不写 background 简写——简写会把全局的 background-clip: padding-box 重置回 border-box，滑块会变胖一圈。 */
+.pv-scroll::-webkit-scrollbar-thumb { background-color: var(--text-3); }
+.pv-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--text-2); }
+
+/* ── PDF 页面目录：复用右侧 #outline 面板盛放缩略图 ─────────────
+   面板显隐由 PDF 工具条的目录按钮控制（默认收起）；缩略图宽由 JS 写入
+   （THUMB_W = 150），高按该页宽高比算，未渲染前是白底占位块。 */
+.pv-thumbs {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0 14px;
+}
+.pv-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.pv-thumb-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .14);
+}
+.pv-thumb-box canvas { display: block; width: 100%; height: 100%; }
+.pv-thumb-no { font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
+.pv-thumb:hover .pv-thumb-box { border-color: var(--accent); }
+/* 选中页：边框仍为 accent，外加 2px 实心 accent 描边环（视觉加粗到 3px）+ 明显投影，选中一眼可辨；
+   页码数字同步加粗并取 accent 色 */
+.pv-thumb.is-active .pv-thumb-box {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent), 0 4px 12px rgba(0, 0, 0, .24);
+}
+.pv-thumb.is-active .pv-thumb-no { color: var(--accent); font-weight: 700; }
+[data-theme="dark"] .pv-thumb-box { box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+[data-theme="dark"] .pv-thumb.is-active .pv-thumb-box {
+  box-shadow: 0 0 0 2px var(--accent), 0 4px 14px rgba(0, 0, 0, .65);
+}
 
 /* ── 大纲侧栏（PRD 4.6：右侧 220px，Ctrl+\ 开关） ─────────── */
 #outline {
@@ -1765,7 +2157,12 @@ body.is-dragover::after {
   overflow: auto;
   padding: 10px 0;
   background: var(--surface);
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--border-strong);
+}
+/* 只有侧栏装的是 PDF 页面缩略图时才加顶部边线，颜色与同页的 PDF 工具条上下边线一致
+   （--border-strong）。MD 大纲等其它状态不加——那条线会和工具栏的边线错位、看着像多余的框。 */
+#outline.is-pdf-thumbs {
+  border-top: 1px solid var(--border-strong);
 }
 /* 无标题时的提示。正常情况下右侧栏不再有「大纲」标题，直接罗列条目 */
 #outline .oempty { padding: 0 12px; color: var(--text-3); font-size: 12px; }
@@ -1800,7 +2197,7 @@ body.is-dragover::after {
   gap: 8px;
   padding: 6px 32px;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
 }
 #search-input {
   width: 240px;
@@ -1914,7 +2311,7 @@ pre.mermaid-failed { border-color: var(--hl-deletion); }
   position: relative;
   flex: 0 1 auto;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
 }
 .fsearch .fs-scroll {
   max-height: 22vh;

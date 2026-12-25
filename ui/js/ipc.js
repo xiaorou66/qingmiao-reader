@@ -1,7 +1,7 @@
 // Tauri invoke 薄封装：每条命令一个函数，不做业务逻辑。
 // 走 window.__TAURI__.core.invoke（app.withGlobalTauri = true），不引入 @tauri-apps/api。
 
-import { MD_EXTS, IMAGE_EXTS, CODE_EXTS, MEDIA_EXTS, OPENABLE_EXTS } from './filetypes.js';
+import { MD_EXTS, IMAGE_EXTS, CODE_EXTS, MEDIA_EXTS, PDF_EXTS, OPENABLE_EXTS } from './filetypes.js';
 
 const tauri = window.__TAURI__;
 const invoke = tauri && tauri.core ? tauri.core.invoke : null;
@@ -72,6 +72,11 @@ export async function readMedia(path) {
   return need()('read_media', { req: { path } });
 }
 
+/** 读 PDF 原始字节，返回 ArrayBuffer（供 PDF.js 解析）。上限 50MB，见后端 MAX_PDF。 */
+export async function readPdf(path) {
+  return need()('read_pdf', { req: { path } });
+}
+
 export async function fileStat(path) {
   return need()('file_stat', { req: { path } });
 }
@@ -119,12 +124,12 @@ export async function pickFolder() {
 }
 
 /**
- * 打开系统文件选择框，可选 Markdown 文档、代码 / 配置 / 纯文本、图片或音视频。返回绝对路径；用户取消返回 null。
+ * 打开系统文件选择框，可选 Markdown 文档、代码 / 配置 / 纯文本、图片、音视频或 PDF。返回绝对路径；用户取消返回 null。
  *
  * **第一组过滤器必须是「全部可打开类型」的合并组。** Windows 的文件对话框默认选中
  * `filters[0]`，而 rfd（0.18）只调 `SetFileTypes`、从不调 `SetFileTypeIndex` 去改默认项——
  * 把「Markdown 文档」放第一组，用户看到的就是「只能打开 md」，代码、图片与音视频得手动切
- * 右下角「文件类型」下拉才出现。合并组放首位后默认即全部可见，下面四组供用户主动收窄。
+ * 右下角「文件类型」下拉才出现。合并组放首位后默认即全部可见，下面五组供用户主动收窄。
  *
  * 注意过滤器只管**显示**、不管**校验**：手打文件名仍能返回任意路径，类型拦截由调用方负责。
  */
@@ -139,6 +144,7 @@ export async function pickFile() {
         { name: '代码 / 配置 / 纯文本', extensions: CODE_EXTS },
         { name: '图片', extensions: IMAGE_EXTS },
         { name: '音视频', extensions: MEDIA_EXTS },
+        { name: 'PDF 文档', extensions: PDF_EXTS },
       ],
       title: '选择要查看的文件',
     },

@@ -258,11 +258,57 @@ const WAV = 'data:audio/wav;base64,UklGRmQBAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACA
 // 1x1 透明 PNG：够让 <img> 变成 data URL，不必真的读文件
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAwAB/AF+A6HqAAAAAElFTkSuQmCC';
 
+/* ── PDF 夹具：手写一份极小 PDF（Helvetica 英文，可带后续页），给文字层 / 选中复制用例喂真字节 ──
+   带完整 xref：让 PDF.js 走正常解析路径，而不是靠损坏恢复凑出一个能看的页。
+   不进 SCAN（目录树计数有精确断言），只给 mock 的 file_stat / read_pdf 命中。 */
+function makePdf(text, morePages = []) {
+  const texts = [text, ...morePages];
+  const pageCount = texts.length;
+  const fontId = 3;
+  const firstPageId = 4;
+  const contentStart = firstPageId + pageCount;
+  const kids = texts.map((_, i) => `${firstPageId + i} 0 R`).join(' ');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  ];
+  for (let i = 0; i < pageCount; i++) {
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ` +
+      `/Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentStart + i} 0 R >>`);
+  }
+  for (let i = 0; i < pageCount; i++) {
+    // 多行：首行在 700pt，之后每行下移 40pt（行距明显大于行高：行间留出真空白区，
+    // 用来验证「拖选经过行间空白时选区不闪到后面一大段」）
+    const ops = String(texts[i]).split('\n').map((l, j) => `${j ? '0 -40 Td ' : ''}(${l}) Tj`).join(' ');
+    const stream = `BT /F1 24 Tf 72 700 Td ${ops} ET\n`;
+    objs.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}endstream`);
+  }
+  let pdf = '%PDF-1.4\n';
+  const offs = [];
+  for (let i = 0; i < objs.length; i++) {
+    offs.push(Buffer.byteLength(pdf, 'latin1'));
+    pdf += `${i + 1} 0 obj\n${objs[i]}\nendobj\n`;
+  }
+  const xref = Buffer.byteLength(pdf, 'latin1');
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (const o of offs) pdf += String(o).padStart(10, '0') + ' 00000 n \n';
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
+const PDF_TEXT = 'Hello MiaoReader PDF\nSecond line of PDF text';
+const PDF_TEXT2 = 'Page two text';
+const PDF_BUF = makePdf(PDF_TEXT, [PDF_TEXT2]);
+const PDF_FIXTURE = { path: `${E2E_ROOT}\\pdf\\sample.pdf`, size: PDF_BUF.length, mtime: 1765000000000 };
+const PDF_BUF2 = makePdf('Second PDF document');
+const PDF_FIXTURE2 = { path: `${E2E_ROOT}\\pdf\\other.pdf`, size: PDF_BUF2.length, mtime: 1765000001000 };
+
 /* ── 静态服务：ui/ 目录 ─────────────────────────────────── */
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',   // PDF.js 模块 worker：MIME 不对会被浏览器拒载
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.woff2': 'font/woff2',
@@ -397,6 +443,14 @@ function mockScript() {
   const WAV = ${JSON.stringify(WAV)};
   const MEDIA = ${JSON.stringify(MEDIA_FIXTURES)};
   window.__E2E_MEDIA_FIXTURES__ = MEDIA;
+  const PDF_FILES = ${JSON.stringify([
+    { ...PDF_FIXTURE, b64: PDF_BUF.toString('base64') },
+    { ...PDF_FIXTURE2, b64: PDF_BUF2.toString('base64') },
+  ])};
+  const pdfHit = (p) => PDF_FILES.find((f) => KEY(f.path) === KEY(p));
+  // 每次调用新建一份字节：真后端每次返回新的 Vec<u8>，若复用同一个 ArrayBuffer，
+  // IPC 序列化/转移后第二次读到的是已 detach 的空数组（切回缓存外的文档会被误判坏 PDF）。
+  const pdfBytes = (f) => Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0));
   const mediaHit = (p) => MEDIA.find((e) => KEY(e.path) === KEY(p));
   const bytes = (s) => new TextEncoder().encode(s).length;
 
@@ -442,7 +496,8 @@ function mockScript() {
     window.__E2E_CALLS__.push(cmd);
     switch (cmd) {
       case 'read_state': return {};
-      case 'write_state': return null;
+      // 记下每次写盘的快照，供「视图状态随会话落盘」用例核对真实写到 disk 的内容
+      case 'write_state': (window.__E2E_STATE_WRITES__ = window.__E2E_STATE_WRITES__ || []).push(args); return null;
       case 'help_dir': return HELP_DIR;
       // 默认按开发构建（npm start）返回 true；用例可置 false 模拟正式包
       case 'is_dev': return window.__E2E_IS_DEV__ !== false;
@@ -472,6 +527,10 @@ function mockScript() {
       }
       case 'read_text': {
         const p = args && args.req && args.req.path;
+        // 缺失文件错误条用例：文件 stat 还在、但内容已被删，读正文直接报找不到
+        if (window.__E2E_READ_FAIL__ && window.__E2E_READ_FAIL__.some((k) => KEY(k) === KEY(p))) {
+          fail('not_found', '模拟：系统找不到指定的路径。 (os error 3)');
+        }
         // 合成文本：全目录查找的「300 份名额」用例要造 500+ 份文件，
         // 塞进 FILES 会污染其它用例，所以单独挂一张临时表，用完即清。
         const synth = window.__E2E_SYNTH_TEXT__ ? window.__E2E_SYNTH_TEXT__[KEY(p)] : undefined;
@@ -520,6 +579,12 @@ function mockScript() {
         if (window.__E2E_MEDIA_BAD_SRC__) return 'data:video/mp4;base64,AAAA';
         return WAV;
       }
+      case 'read_pdf': {
+        const p = args && args.req && args.req.path;
+        const phit = pdfHit(p);
+        if (!phit) fail('not_found', '模拟：没有这个 PDF ' + p);
+        return pdfBytes(phit);
+      }
       case 'read_media': {
         window.__E2E_MEDIA_FALLBACK_CALLS__ = (window.__E2E_MEDIA_FALLBACK_CALLS__ || 0) + 1;
         const p = args && args.req && args.req.path;
@@ -539,6 +604,8 @@ function mockScript() {
         if (hit) return { size: hit.size, mtime: hit.mtime };
         const mhit = mediaHit(p);
         if (mhit) return { size: mhit.size, mtime: mhit.mtime };
+        const phit = pdfHit(p);
+        if (phit) return { size: phit.size, mtime: phit.mtime };
         // 必须像真后端一样报错：真后端取不到元数据会返回 not_found，
         // 而「返回 size=0 的成功」会让前端以为文件变成了空文件，永远走不到改名认领那条路。
         fail('not_found', '模拟：没有这个文件 ' + p);
@@ -704,8 +771,8 @@ async function main() {
         sub: '轻瞄一眼，只看不写...',
         blocks: 1,
         lines: [
-          '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频',
-          '支持查看 md / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件',
+          '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、代码、图片与音视频',
+          '支持查看 md / pdf / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件',
         ],
         hasSkill: false,
         fontSize: '14px',
@@ -2093,12 +2160,12 @@ async function main() {
           src: img ? img.getAttribute('src') : '',
           hadCssQr: !!document.querySelector('#doc .qr-placeholder'),
           hadActs: !!document.querySelector('#doc [data-act="open-log-dir"], #doc [data-act="open-legal-doc"]'),
-          resolved: paths.includes(${JSON.stringify(`${HELP_DIR}\\img\\qingmiao.png`.replaceAll('\\', '/').toLowerCase())}),
+          resolved: paths.includes(${JSON.stringify(`${HELP_DIR}\\img\\qingmiao.webp`.replaceAll('\\', '/').toLowerCase())}),
         };
       })()
     `);
     ok(aboutSrc.hasImg && aboutSrc.src.startsWith('data:image/png'), '关于页二维码由 md 图片渲染（经 imagesrc 管线加载）');
-    ok(aboutSrc.resolved, 'md 里的相对图片路径按 help 目录解析为 img/qingmiao.png');
+    ok(aboutSrc.resolved, 'md 里的相对图片路径按 help 目录解析为 img/qingmiao.webp');
     ok(!aboutSrc.hadCssQr && !aboutSrc.hadActs, '关于页不再有 CSS 占位框与日志/免责按钮');
 
     // 关于页版本号走 {{APP_VERSION}} / {{APP_DATE}} 占位符，加载时替换为 build-info.js 的值；
@@ -3481,7 +3548,7 @@ async function main() {
             metaColor: ms.color,
           };
         })(),
-        pct: box && box.querySelector('.iv-pct') ? box.querySelector('.iv-pct').textContent : '',
+        pct: box && box.querySelector('.iv-pct') ? box.querySelector('.iv-pct').value : '',
         hasStage: !!(box && box.querySelector('.iv-stage')),
         // 尺寸与阴影要验真实渲染值：CSS 规则写对 ≠ 生效（flex 压缩 / 变量缺失都会让它退回旧值）
         navRect: (() => {
@@ -3551,13 +3618,64 @@ async function main() {
     ok(iv.navRect && iv.navRect.shadow && iv.navRect.shadow !== 'none', '箭头带阴影（禁用态也保留，见 CSS 注释）');
     ok(iv.barRect && iv.barRect.h >= 40, `工具条已放大（渲染高度 ${iv.barRect ? iv.barRect.h : '?'}px）`);
     ok(iv.barRect && iv.barRect.shadow && iv.barRect.shadow !== 'none', '工具条带阴影');
-    // 阴影统一：箭头与工具条的阴影必须与文档区 .back-top 完全一致（都是 0 2px 10px rgba(0, 0, 0, .12)）
+    // 阴影统一：箭头与工具条的阴影必须与文档区 .back-top 完全一致（都是 0 3px 3px rgba(0, 0, 0, .12)）
     ok(iv.backTopShadow && iv.backTopShadow.includes('rgba(0, 0, 0, 0.12)'), `回到顶部箭头阴影为轻阴影（${iv.backTopShadow}）`);
     eq(iv.navRect.shadow, iv.backTopShadow, '图片翻页箭头阴影与回到顶部箭头一致');
     eq(iv.barRect.shadow, iv.backTopShadow, '图片工具条阴影与回到顶部箭头一致');
-    eq(iv.infoShadow, 'rgba(0, 0, 0, 0.12) 0px 0px 8px 0px', '图片信息牌带轻阴影（手动微调为 0 0 8px）');
+    eq(iv.infoShadow, 'rgba(0, 0, 0, 0.12) 0px 2px 2px 0px', '图片信息牌带轻阴影（0 2px 2px）');
     ok(iv.barRect && iv.barRect.borderStyle === 'solid' && iv.barRect.borderWidth > 0,
       `工具条有实线边框（${iv.barRect ? iv.barRect.borderWidth + 'px ' + iv.barRect.borderColor : '?'}）`);
+
+    // 翻页箭头 hover / active 与工具条按钮同款：直接比两处规则的声明值（同为 var 时字符串相等）。
+    // 伪类无法在无头里可靠触发，读 CSSOM 比对声明，等值即同款；值本身再由浏览器保证生效。
+    const navStates = await evaluate(`(() => {
+      const pick = (sel) => {
+        for (const sheet of document.styleSheets) {
+          let rules; try { rules = sheet.cssRules; } catch { continue; }
+          for (const r of rules) {
+            if (!r.selectorText) continue;
+            const sels = r.selectorText.split(',').map((s) => s.trim());
+            if (!sels.includes(sel)) continue;
+            const g = (p) => r.style.getPropertyValue(p).trim();
+            return { bg: g('background-color') || g('background'), border: g('border-color'), color: g('color'), shadow: g('box-shadow') };
+          }
+        }
+        return null;
+      };
+      return {
+        navHover: pick('.iv-nav:not(:disabled):hover'),
+        barHover: pick('.iv-bar button:hover'),
+        navActive: pick('.iv-nav:not(:disabled):active'),
+        barActive: pick('.iv-bar button:active'),
+        navBase: pick('.iv-nav'),
+        btBase: pick('.back-top'),
+        btHover: pick('.back-top:hover'),
+        btActive: pick('.back-top:active'),
+      };
+    })()`);
+    ok(navStates.navHover && navStates.barHover && navStates.barHover.bg, '取到箭头与工具条按钮的 hover 规则');
+    eq(navStates.navHover.bg, navStates.barHover.bg, '箭头 hover 底色与工具条按钮一致');
+    eq(navStates.navHover.border, navStates.barHover.border, '箭头 hover 描边与工具条按钮一致');
+    eq(navStates.navHover.color, navStates.barHover.color, '箭头 hover 文字色与工具条按钮一致');
+    ok(navStates.navActive && navStates.barActive && navStates.barActive.bg, '取到箭头与工具条按钮的 active 规则');
+    eq(navStates.navActive.bg, navStates.barActive.bg, '箭头 active 底色与工具条按钮一致');
+    eq(navStates.navActive.border, navStates.barActive.border, '箭头 active 描边与工具条按钮一致');
+    eq(navStates.navActive.color, navStates.barActive.color, '箭头 active 文字色与工具条按钮一致');
+    // 阴影：悬停 / 按下两态都不写 box-shadow 覆盖 → 沿用常态阴影，不会在按下时消失
+    ok(navStates.navBase.shadow.includes('0.12'), `箭头常态阴影为轻阴影（${navStates.navBase.shadow}）`);
+    ok(navStates.navHover.shadow.includes('0.12'), `箭头 hover 保留原阴影（${navStates.navHover.shadow}）`);
+    eq(navStates.navActive.shadow, '', '箭头 active 不覆盖阴影（沿用常态值）');
+    // 回到顶部：hover / active 与图片翻页箭头同款三色，同样不覆盖阴影
+    ok(navStates.btBase && navStates.btHover && navStates.btActive, '取到回到顶部按钮的常态 / hover / active 规则');
+    eq(navStates.btHover.bg, navStates.navHover.bg, '回到顶部 hover 底色与翻页箭头一致');
+    eq(navStates.btHover.border, navStates.navHover.border, '回到顶部 hover 描边与翻页箭头一致');
+    eq(navStates.btHover.color, navStates.navHover.color, '回到顶部 hover 文字色与翻页箭头一致');
+    eq(navStates.btActive.bg, navStates.navActive.bg, '回到顶部 active 底色与翻页箭头一致');
+    eq(navStates.btActive.border, navStates.navActive.border, '回到顶部 active 描边与翻页箭头一致');
+    eq(navStates.btActive.color, navStates.navActive.color, '回到顶部 active 文字色与翻页箭头一致');
+    ok(navStates.btBase.shadow.includes('0.12'), `回到顶部常态阴影为轻阴影（${navStates.btBase.shadow}）`);
+    eq(navStates.btHover.shadow, '', '回到顶部 hover 不覆盖阴影（保留原样）');
+    eq(navStates.btActive.shadow, '', '回到顶部 active 不覆盖阴影（保留原样）');
 
     // 窄容器：工具条不能被挤到按钮文字换行，也不能溢出容器。
     // 旧实现用 left:50% + translateX 居中——绝对定位的收缩宽度上限是「容器宽 − left」，
@@ -3616,7 +3734,7 @@ async function main() {
     const ivZoom = await evaluate(`(() => {
       const box = document.querySelector('#imgview');
       const img = box.querySelector('.iv-img');
-      const pct = () => box.querySelector('.iv-pct').textContent;
+      const pct = () => box.querySelector('.iv-pct').value;
       const tf = () => img.style.transform;
       const click = (a) => box.querySelector('[data-iv="' + a + '"]').click();
       const isOn = (a) => box.querySelector('[data-iv="' + a + '"]').classList.contains('is-on');
@@ -3646,6 +3764,125 @@ async function main() {
     // 大图会判为「适应」，下面的大图用例里另有断言，两条合起来才证明它是「判断」而非硬编码。
     eq(ivZoom.reset, '100%', '点还原回到打开时的自动判断（1×1 小图 → 1:1，而非适应窗口）');
 
+    console.log('\n[图片百分比输入框]');
+    const ivPct = await evaluate(`(() => {
+      const box = document.querySelector('#imgview');
+      const img = box.querySelector('.iv-img');
+      const pct = box.querySelector('.iv-pct');
+      const toastEl = document.querySelector('#toast');
+      const submit = (v, key) => {
+        pct.focus();
+        pct.value = v;
+        pct.dispatchEvent(new KeyboardEvent('keydown', { key: key || 'Enter', bubbles: true, cancelable: true }));
+        return { value: pct.value, tf: img.style.transform };
+      };
+      const out = {};
+      out.enter150 = submit('150');
+      out.enterPct = submit('200%');
+      out.over = submit('900');
+      out.overToast = toastEl ? toastEl.textContent : '';
+      out.overClass = toastEl ? toastEl.className : '';
+      out.under = submit('5');
+      out.underToast = toastEl ? toastEl.textContent : '';
+      out.garbage = submit('abc');
+      pct.focus(); pct.value = '333';
+      pct.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      out.esc = pct.value;
+      box.querySelector('[data-iv="reset"]').click();
+      out.reset = pct.value;
+      return out;
+    })()`);
+    eq(ivPct.enter150.value, '150%', '输入 150 回车 → 150%');
+    ok(/scale\(1\.5\)/.test(ivPct.enter150.tf), '输入 150 后 transform 真的按 1.5 倍缩放');
+    eq(ivPct.enterPct.value, '200%', '输入 200% 也认（带 % 后缀）');
+    eq(ivPct.over.value, '800%', '输入 900 超过上限 → 夹到 800%');
+    ok(ivPct.overToast.includes('25%') && ivPct.overToast.includes('800%'), '超过上限弹 toast 说明范围 25%–800%');
+    eq(ivPct.overClass.includes('warn'), true, '越界提示走 warn 样式');
+    eq(ivPct.under.value, '25%', '输入 5 低于下限 → 夹到 25%');
+    ok(ivPct.underToast.includes('25%'), '低于下限也弹 toast');
+    eq(ivPct.garbage.value, '25%', '非数字输入回显当前比例（不改变缩放）');
+    eq(ivPct.esc, '25%', 'Esc 撤销输入并还原显示');
+    eq(ivPct.reset, '100%', '还原按钮回到 100%');
+
+    console.log('\n[图片 ± 按钮到达上下限提示]');
+    const ivLimit = await evaluate(`(() => {
+      const box = document.querySelector('#imgview');
+      const pct = box.querySelector('.iv-pct');
+      const toastEl = document.querySelector('#toast');
+      const click = (a) => box.querySelector('[data-iv="' + a + '"]').click();
+      const out = {};
+      click('fit');                         // 1×1 夹具适应窗口 → 顶到 800% 上限
+      out.atMax = pct.value;
+      click('in');                          // 上限再加 → 比例不变，弹提示
+      out.maxValue = pct.value;
+      out.maxToast = toastEl ? toastEl.textContent : '';
+      out.maxClass = toastEl ? toastEl.className : '';
+      out.maxFitOn = box.querySelector('[data-iv="fit"]').classList.contains('is-on');
+      pct.focus(); pct.value = '25'; pct.blur();   // 调到 25% 下限
+      out.atMin = pct.value;
+      click('out');                         // 下限再减 → 比例不变，弹提示
+      out.minValue = pct.value;
+      out.minToast = toastEl ? toastEl.textContent : '';
+      out.minClass = toastEl ? toastEl.className : '';
+      box.querySelector('[data-iv="reset"]').click();
+      return out;
+    })()`);
+    eq(ivLimit.atMax, '800%', '适应窗口把 1×1 夹具顶到 800%');
+    eq(ivLimit.maxValue, '800%', '在 800% 点 + 比例不变');
+    ok(ivLimit.maxToast.includes('800%'), '达到上限点 + 弹 toast 提示最大比例 800%');
+    eq(ivLimit.maxClass.includes('warn'), true, '上限提示走 warn 样式');
+    eq(ivLimit.maxFitOn, true, '上限被拦下时仍保持适应窗口高亮');
+    eq(ivLimit.atMin, '25%', '输入 25 后到达下限');
+    eq(ivLimit.minValue, '25%', '在 25% 点 − 比例不变');
+    ok(ivLimit.minToast.includes('25%'), '达到下限点 − 弹 toast 提示最小比例 25%');
+    eq(ivLimit.minClass.includes('warn'), true, '下限提示走 warn 样式');
+
+    // 图片预览期间的 toast 水平中心应落在图片容器（正文区）上：左目录栏展开时窗口中心在视觉上偏左。
+    console.log('\n[图片预览 toast 以图片容器为中心]');
+    const ivToast = await evaluate(`(async () => {
+      const box = document.querySelector('#imgview');
+      const sb = document.querySelector('#sidebar');
+      const toastEl = document.querySelector('#toast');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const click = (a) => box.querySelector('[data-iv="' + a + '"]').click();
+      const center = (el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+      const out = {};
+      click('fit'); click('in');           // 1×1 夹具到 800% 后点 + → 弹 warn toast
+      await wait(320);
+      out.visible = !toastEl.hidden;
+      out.toastC = center(toastEl);
+      out.boxC = center(box);
+      out.winC = window.innerWidth / 2;
+      out.dx = document.documentElement.style.getPropertyValue('--toast-dx');
+      out.sidebarOpen = !sb.classList.contains('is-collapsed');
+
+      // 收起左目录栏：ResizeObserver 跟着重新算偏移，而不是打开时算一次写死
+      sb.classList.add('is-collapsed');
+      await wait(320);
+      out.collapsedDx = document.documentElement.style.getPropertyValue('--toast-dx');
+      out.collapsedToastC = center(toastEl);
+      out.collapsedBoxC = center(box);
+      sb.classList.remove('is-collapsed');
+      await wait(320);
+      out.restoredToastC = center(toastEl);
+      out.restoredBoxC = center(box);
+      box.querySelector('[data-iv="reset"]').click();
+      return out;
+    })()`);
+    ok(ivToast.visible, '图片预览下 toast 可见');
+    ok(ivToast.sidebarOpen, '左目录栏展开（偏移断言的前提）');
+    ok(Math.abs(ivToast.boxC - ivToast.winC) > 30,
+      `图片容器中心与窗口中心确有偏移（${Math.round(ivToast.boxC)} vs ${Math.round(ivToast.winC)}）`);
+    ok(Math.abs(ivToast.toastC - ivToast.boxC) <= 1,
+      `左栏展开时 toast 对图片容器居中（toast ${Math.round(ivToast.toastC)} / 容器 ${Math.round(ivToast.boxC)}）`);
+    ok(Math.abs(parseFloat(ivToast.dx)) > 30, `--toast-dx 写入非零偏移（${ivToast.dx}）`);
+    ok(Math.abs(parseFloat(ivToast.collapsedDx)) <= 1,
+      `收起左栏后偏移归零（${ivToast.collapsedDx}）`);
+    ok(Math.abs(ivToast.collapsedToastC - ivToast.collapsedBoxC) <= 1,
+      `收起左栏后 toast 跟随图片容器新中心（toast ${Math.round(ivToast.collapsedToastC)} / 容器 ${Math.round(ivToast.collapsedBoxC)}）`);
+    ok(Math.abs(ivToast.restoredToastC - ivToast.restoredBoxC) <= 1,
+      `再次展开左栏后 toast 仍对图片容器居中（toast ${Math.round(ivToast.restoredToastC)} / 容器 ${Math.round(ivToast.restoredBoxC)}）`);
+
     // 默认模式按「图片尺寸 vs 显示区」自动判断：小图 1:1（放大只会糊），
     // 大图适应窗口（1:1 会被截断，而图片视图里没有横向滚动条可救）。
     // 默认夹具是 1×1，必须换更大的图才能验到大图分支——用带 width/height 的 SVG，
@@ -3668,7 +3905,7 @@ async function main() {
         return {
           natW: img.naturalWidth,
           natH: img.naturalHeight,
-          pct: box.querySelector('.iv-pct').textContent,
+          pct: box.querySelector('.iv-pct').value,
           fitOn: box.querySelector('[data-iv="fit"]').classList.contains('is-on'),
           oneOn: box.querySelector('[data-iv="one"]').classList.contains('is-on'),
           shownW: Math.round(ir.width),
@@ -3761,10 +3998,16 @@ async function main() {
         docVisible: !document.querySelector('#doc').hidden,
         docHasText: document.querySelector('#doc').textContent.length > 0,
         searchDisabled: document.querySelector('#btn-search').disabled,
+        toastDxVar: document.documentElement.style.getPropertyValue('--toast-dx'),
+        toastLeft: parseFloat(getComputedStyle(document.querySelector('#toast')).left),
+        winCenter: document.documentElement.clientWidth / 2,
       };
     })()`);
     eq(ivBack.boxHidden, true, '切回文档后查看器收起');
     eq(ivBack.boxEmpty, true, '切回文档后查看器 DOM 清空');
+    eq(ivBack.toastDxVar, '', '离开图片预览后清掉 --toast-dx');
+    ok(Math.abs(ivBack.toastLeft - ivBack.winCenter) <= 1,
+      `文档场景 toast 回到窗口居中（left ${Math.round(ivBack.toastLeft)} / 窗口中心 ${Math.round(ivBack.winCenter)}）`);
     eq(ivBack.scrollerHidden, false, '切回文档后滚动容器恢复');
     eq(ivBack.docVisible, true, '切回文档后正文可见');
     eq(ivBack.docHasText, true, '切回文档后正文有内容');
@@ -3886,7 +4129,11 @@ async function main() {
         return {
           prevDisabled: p ? p.disabled : null,
           nextDisabled: n ? n.disabled : null,
-          pos: box.querySelector('.iv-pos') ? box.querySelector('.iv-pos').textContent : null,
+          pos: (() => {
+            const pn = box.querySelector('.iv-pageno');
+            const tt = box.querySelector('.iv-total');
+            return pn && tt ? pn.value + ' ' + tt.textContent.trim() : null;
+          })(),
           hasArrows: !!p && !!n,
         };
       };
@@ -3906,7 +4153,7 @@ async function main() {
       const ny = nr.top + nr.height / 2;
       const hit = document.elementFromPoint(nx, ny);
       const pctEl = box.querySelector('.iv-pct');
-      const zoomBefore = pctEl ? pctEl.textContent : '';
+      const zoomBefore = pctEl ? pctEl.value : '';
       if (hit) hit.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: nx, clientY: ny }));
       await wait(150);
       const arrowHit = {
@@ -3914,7 +4161,7 @@ async function main() {
         hitIsArrow: !!hit && (hit === nEl || nEl.contains(hit)),
         hitClass: hit ? hit.className : '',
         zoomBefore,
-        zoomAfter: pctEl ? pctEl.textContent : '',
+        zoomAfter: pctEl ? pctEl.value : '',
       };
 
       // 往回翻一张：icon.svg，且标签数不变（同目录复用标签）
@@ -3979,6 +4226,61 @@ async function main() {
     eq(pg.rootTabKept, true, '根目录那个图片标签没被别的目录翻页带走');
     eq(pg.title, '图片预览 — 轻瞄', '图片预览时窗口标题固定为「图片预览 — 轻瞄」');
 
+    // 序号输入框：输入第几张回车/失焦跳到那张；越界提示并夹紧；Esc/非数字回显当前
+    console.log('\n[图片序号输入框]');
+    const pgInput = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = document.querySelector('#imgview');
+      const toastEl = document.querySelector('#toast');
+      const posEl = () => box.querySelector('.iv-pageno');
+      const submit = async (v, key) => {
+        const p = posEl();
+        p.focus(); p.value = v;
+        p.dispatchEvent(new KeyboardEvent('keydown', { key: key || 'Enter', bubbles: true, cancelable: true }));
+        await wait(240);
+        return { value: posEl() ? posEl().value : null, active: String(S.state.session.active || '') };
+      };
+      const out = {};
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(220);
+      out.start = { value: posEl().value, total: box.querySelector('.iv-total').textContent.trim() };
+      // 当前是第 3 张（logo.png）：输入 2 → 跳到第 2 张 icon.svg
+      out.to2 = await submit('2');
+      // 输入 999 → 越界提示并夹到第 3 张 logo.png
+      out.over = await submit('999');
+      out.overToast = toastEl ? toastEl.textContent : '';
+      out.overClass = toastEl ? toastEl.className : '';
+      // 输入 1 → 第一张 banner.png
+      out.to1 = await submit('1');
+      // 非数字：不回跳，输入框回显当前 1
+      out.bad = await submit('abc');
+      // Esc 撤销输入：不回跳
+      out.esc = await submit('3', 'Escape');
+      // 失焦也提交：输入 2 后 blur → icon.svg
+      const pb = posEl();
+      pb.focus(); pb.value = '2'; pb.blur();
+      await wait(240);
+      out.blur = { value: posEl() ? posEl().value : null, active: String(S.state.session.active || '') };
+      return out;
+    })()`);
+    eq(pgInput.start.value, '3', '序号框初值对应当前第 3 张');
+    eq(pgInput.start.total, '/ 3', '总数显示 / 3');
+    eq(pgInput.to2.value, '2', '输入 2 跳转后序号框显示 2');
+    ok(pgInput.to2.active.endsWith('icon.svg'), '输入 2 跳到第 2 张 icon.svg');
+    eq(pgInput.over.value, '3', '输入 999 越界夹到第 3 张');
+    ok(pgInput.over.active.endsWith('logo.png'), '越界后跳到末张 logo.png');
+    ok(pgInput.overToast.includes('1–3') && pgInput.overToast.includes('第 3 张'), '越界弹 toast 说明序号范围与调整结果');
+    eq(pgInput.overClass.includes('warn'), true, '越界提示走 warn 样式');
+    ok(pgInput.to1.active.endsWith('banner.png'), '输入 1 跳到第 1 张 banner.png');
+    eq(pgInput.bad.value, '1', '非数字输入回显当前序号');
+    ok(pgInput.bad.active.endsWith('banner.png'), '非数字不回跳');
+    eq(pgInput.esc.value, '1', 'Esc 撤销输入回显当前序号');
+    ok(pgInput.esc.active.endsWith('banner.png'), 'Esc 不跳转');
+    eq(pgInput.blur.value, '2', '失焦提交后序号框显示 2');
+    ok(pgInput.blur.active.endsWith('icon.svg'), '失焦也提交并跳到第 2 张');
+
     // 方向键翻页：焦点在正文区时生效；在左树里不抢（那是左树的移动键）
     const keyNav = await evaluate(`(async () => {
       const T = await import('./js/tabs.js');
@@ -4015,6 +4317,86 @@ async function main() {
     ok(keyNav.afterLeft.endsWith('icon.svg'), '按 ← 翻到上一张');
     eq(keyNav.afterTree, keyNav.inTree, '焦点在左树时方向键不翻页（左树自己要用）');
     eq(keyNav.afterInput, keyNav.inInput, '焦点在输入框时方向键不翻页（不抢打字）');
+
+    console.log('\n[图片查看器：缩放随标签保持]');
+    // 回归：同一张图切到文档标签再切回，缩放（150%）保持；关闭标签重开、或翻到同目录
+    // 另一张图，都不沿用上一张的缩放（状态只记在标签内存里，关闭即丢 / 换图即清）。
+    const ivKeep = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = () => document.querySelector('#imgview');
+      const snap = () => {
+        const b = box();
+        const img = b ? b.querySelector('.iv-img') : null;
+        const pctEl = b ? b.querySelector('.iv-pct') : null;
+        const fit = b ? b.querySelector('[data-iv="fit"]') : null;
+        const one = b ? b.querySelector('[data-iv="one"]') : null;
+        return {
+          pct: pctEl ? pctEl.value : '',
+          tf: img ? img.style.transform : '',
+          fitOn: !!(fit && fit.classList.contains('is-on')),
+          oneOn: !!(one && one.classList.contains('is-on')),
+          pos: (() => {
+            const pn = b ? b.querySelector('.iv-pageno') : null;
+            const tt = b ? b.querySelector('.iv-total') : null;
+            return pn && tt ? pn.value + ' ' + tt.textContent.trim() : '';
+          })(),
+        };
+      };
+      const zoom150 = () => {
+        const p = box().querySelector('.iv-pct');
+        p.focus(); p.value = '150'; p.blur();
+      };
+      await T.closeAllTabs();
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(260);
+      const init = snap();
+      zoom150();
+      await wait(160);
+      const at150 = snap();
+      // 切到文档标签，再切回图片标签
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await wait(260);
+      await T.activateTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(320);
+      const back = snap();
+      // 关闭图片标签再打开：状态丢弃，回到自动判断（1×1 小图为 1:1）
+      await T.closeTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(200);
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(320);
+      const reopen = snap();
+      // 翻到同目录另一张图（icon.svg）：不沿用上一张的缩放
+      zoom150();
+      await wait(160);
+      await T.stepImage(-1);
+      await wait(340);
+      const next = snap();
+      // 翻页后切走再切回：仍停在这张图（当前图片序号保持 2 / 3）
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await wait(240);
+      await T.activateTab(${JSON.stringify(E2E_ROOT + '/icon.svg')});
+      await wait(320);
+      const nextBack = snap();
+      // 再翻回 logo.png：也不带回 150%
+      await T.stepImage(1);
+      await wait(340);
+      const backLogo = snap();
+      await T.closeAllTabs();
+      return { init, at150, back, reopen, next, nextBack, backLogo };
+    })()`);
+    eq(ivKeep.init.pct, '100%', '初始打开小图：自动 1:1（100%）');
+    eq(ivKeep.at150.pct, '150%', '输入 150% 后比例生效');
+    ok(ivKeep.at150.tf.includes('scale(1.5)'), `缩放已作用到图片（${ivKeep.at150.tf}）`);
+    eq(ivKeep.back.pct, '150%', '切到文档再切回：缩放保持 150%');
+    ok(ivKeep.back.tf.includes('scale(1.5)'), '切回后图片仍是 150% 变换');
+    eq(ivKeep.back.fitOn, false, '切回后未误判为适应窗口模式');
+    eq(ivKeep.back.oneOn, false, '切回后未误判为 1:1 模式');
+    eq(ivKeep.reopen.pct, '100%', '关闭图片标签再打开：缩放状态丢弃，回到自动 100%');
+    eq(ivKeep.next.pct, '100%', '翻到同目录另一张图：不沿用上一张的缩放');
+    eq(ivKeep.nextBack.pos, '2 / 3', '翻页后切走再切回：当前图片序号保持 2 / 3');
+    eq(ivKeep.nextBack.pct, '100%', '切回后新图仍是自动缩放 100%');
+    eq(ivKeep.backLogo.pct, '100%', '翻回原图：不恢复已清掉的 150%');
 
     console.log('\n[音视频标签]');
     // 媒体标签走独立分支：不 read_text、收起 #scroller / #doc，挂原生 <video>/<audio>。
@@ -4193,7 +4575,7 @@ async function main() {
     eq(mv.settings.allMediaWhy, true, '置灰提示统一为「音视频播放不受此项影响」文案');
     eq(mv.ctrlF.hidden, true, '媒体标签下 Ctrl+F 不开搜索栏');
 
-    // 媒体查看器底色：四主题各自比页面背景深一档（--media-bg，不读 --bg）
+    // 媒体查看器底色：与 PDF 查看器同色（复用 --pdf-bg，四主题各取 PDF 底色）
     const mvColors = await evaluate(`(() => {
       const root = document.documentElement;
       const prev = root.dataset.theme || '';
@@ -4206,10 +4588,10 @@ async function main() {
       if (prev) root.dataset.theme = prev; else root.removeAttribute('data-theme');
       return out;
     })()`);
-    eq(mvColors.light, 'rgb(230, 232, 235)', '浅色主题媒体区底色 #E6E8EB（中性低饱和，与标签栏拉开层次）');
-    eq(mvColors.dark, 'rgb(19, 21, 25)', '深色主题媒体区底色 #131519（比 --bg #1B1E23 深一档）');
-    eq(mvColors.green, 'rgb(205, 217, 204)', '护眼绿主题媒体区底色 #CDD9CC（压暗同时降饱和）');
-    eq(mvColors.paper, 'rgb(224, 215, 198)', '纸质主题媒体区底色 #E0D7C6（压暗同时降饱和）');
+    eq(mvColors.light, 'rgb(220, 223, 228)', '浅色主题媒体区底色与 PDF 同色 #DCDFE4');
+    eq(mvColors.dark, 'rgb(27, 30, 35)', '深色主题媒体区底色与 PDF 同色（--bg #1B1E23）');
+    eq(mvColors.green, 'rgb(234, 242, 232)', '护眼绿主题媒体区底色与 PDF 同色（--bg #EAF2E8）');
+    eq(mvColors.paper, 'rgb(247, 241, 227)', '纸质主题媒体区底色与 PDF 同色（--bg #F7F1E3）');
     // 浅色三主题只留 1px 内描边定边界，不加 30px 柔化内阴影
     const mvShadow = await evaluate(`(() => {
       const cs = getComputedStyle(document.querySelector('#mediaview'));
@@ -4715,20 +5097,21 @@ async function main() {
         multiple: o.multiple,
       };
     })()`);
-    eq(dlg.groups.length, 5, '文件对话框带 5 组过滤器（合并组 + 四类细分）');
+    eq(dlg.groups.length, 6, '文件对话框带 6 组过滤器（合并组 + 五类细分）');
     eq(dlg.directory, false, '文件对话框不是目录选择模式');
     eq(dlg.multiple, false, '文件对话框单选');
     const first = dlg.groups[0];
     ok(!!first, '存在第一组过滤器');
     eq([...first.exts].sort().join(','), [...dlg.openable].sort().join(','),
       '第一组覆盖全部可打开扩展名（默认选中它 = 一打开就全看得见）');
-    ['md', 'markdown', 'png', 'svg', 'py', 'json', 'txt', 'ps1', 'mp4', 'mp3'].forEach((e) => {
+    ['md', 'markdown', 'png', 'svg', 'py', 'json', 'txt', 'ps1', 'mp4', 'mp3', 'pdf'].forEach((e) => {
       ok(first.exts.includes(e), `第一组含 .${e}`);
     });
     eq([...dlg.groups[1].exts].sort().join(','), ['markdown', 'md'].sort().join(','), '第二组是 Markdown 文档');
     ok(dlg.groups[2].exts.includes('py') && dlg.groups[2].exts.includes('json'), '第三组是代码 / 配置 / 纯文本');
     ok(dlg.groups[3].exts.includes('png') && dlg.groups[3].exts.includes('svg'), '第四组是图片');
     ok(dlg.groups[4].exts.includes('mp4') && dlg.groups[4].exts.includes('mp3') && dlg.groups[4].exts.includes('flac'), '第五组是音视频');
+    eq(dlg.groups[5].exts.join(','), 'pdf', '第六组是 PDF 文档');
 
     // 类型闸门：对话框的过滤器只管「显示」，手打文件名仍能返回任意路径。
     // openFileWithRoot 是唯一没有 isOpenable 拦截的入口，必须自己拦。
@@ -4879,23 +5262,23 @@ async function main() {
       const exts = ['doc', 'docx', 'docm', 'dot', 'dotx', 'wps', 'wpt', 'rtf', 'odt',
         'xls', 'xlsx', 'xlsm', 'xlsb', 'xlt', 'xltx', 'xltm', 'et', 'ett', 'ods',
         'ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'pot', 'potx', 'dps', 'dpt', 'odp',
-        'pdf', 'ofd', 'xps'];
+        'ofd', 'xps'];
       return {
         total: F.OFFICE_EXTS.length,
         groups: F.OFFICE_GROUPS.map((g) => g.name + ':' + g.exts.length).join(','),
         all: exts.every((e) => F.isOffice('C:/x/a.' + e)),
         upper: F.isOffice('C:/x/A.DOCX'),
-        labels: ['a.docx', 'b.wps', 'c.et', 'd.xlsx', 'e.pptx', 'f.dps', 'g.pdf', 'h.ofd']
+        labels: ['a.docx', 'b.wps', 'c.et', 'd.xlsx', 'e.pptx', 'f.dps', 'g.ofd']
           .map((p) => F.officeLabel('C:/x/' + p)).join(','),
         non: ['a.md', 'b.py', 'c.zip', 'noext'].filter((p) => F.isOffice('C:/x/' + p)).join(','),
         overlap: F.OFFICE_EXTS.filter((e) => F.OPENABLE_EXTS.includes(e)).length,
       };
     })()`);
-    eq(off.total, 32, '办公文档扩展名共 32 个');
-    eq(off.groups, 'Word 文档:9,表格文档:10,演示文稿:10,PDF 文档:1,版式文档:2', '按 Word / 表格 / 演示 / PDF / 版式五类划分');
+    eq(off.total, 31, '办公文档扩展名共 31 个');
+    eq(off.groups, 'Word 文档:9,表格文档:10,演示文稿:10,版式文档:2', '按 Word / 表格 / 演示 / 版式四类划分（PDF 已改为可打开的独立查看器）');
     eq(off.all, true, '全部办公扩展名均命中 isOffice');
     eq(off.upper, true, '大写 .DOCX 也识别为办公文档');
-    eq(off.labels, 'Word 文档,Word 文档,表格文档,表格文档,演示文稿,演示文稿,PDF 文档,版式文档', 'officeLabel 返回对应类别称呼');
+    eq(off.labels, 'Word 文档,Word 文档,表格文档,表格文档,演示文稿,演示文稿,版式文档', 'officeLabel 返回对应类别称呼');
     eq(off.non, '', 'Markdown / 代码 / 压缩包 / 无扩展名不误判为办公文档');
     eq(off.overlap, 0, '办公文档与可打开类型互斥');
 
@@ -4937,7 +5320,7 @@ async function main() {
     })()`);
     eq(offTree.shown, true, '双击办公文档弹出专用提示层');
     eq(offTree.title, '「report.docx」是Word 文档，建议用 WPS Office 或 Microsoft Office 查看。', '提示层标题点名文件名与文档类别并给出办公软件建议');
-    ok(offTree.sub.includes('轻瞄是一个轻量阅读器') && offTree.sub.includes('AI 工作流') && offTree.sub.includes('Word / Excel / PPT / PDF'), '副文案说明轻瞄不解析办公排版');
+    ok(offTree.sub.includes('轻瞄是一个轻量阅读器') && offTree.sub.includes('AI 工作流') && offTree.sub.includes('Word / Excel / PPT'), '副文案说明轻瞄不解析办公排版');
     ok(
       offTree.title.includes('WPS Office 或 Microsoft Office') && !offTree.title.includes('微信 Office')
         && offTree.title.indexOf('WPS Office') < offTree.title.indexOf('Microsoft Office'),
@@ -5094,6 +5477,687 @@ async function main() {
     eq(dropOver.after.tabs, dropOver.before.tabs, '拖入超限视频不建标签');
     eq(dropOver.after.root, dropOver.before.root, '拖入超限视频不切换目录（root 不变）');
     eq(dropOver.after.scans, dropOver.before.scans, '拖入超限视频不扫描它所在目录');
+
+    console.log('\n[PDF 文字层：选中与复制]');
+    // 透明文字层（pdf.js TextLayer）叠在 canvas 上：拖选 / Ctrl+C 走浏览器原生选区。
+    // 无头环境读系统剪贴板不稳，改验「同一份选区文本」——Ctrl+C 复制的就是它。
+    const pdf = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const PATH = ${JSON.stringify(PDF_FIXTURE.path)};
+      const WANT = ${JSON.stringify(PDF_TEXT)};
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const readTextBefore = cnt('read_text');
+      const readPdfBefore = cnt('read_pdf');
+      await T.openTab(PATH);
+      const box = () => document.querySelector('#pdfview');
+      let ready = false;
+      for (let i = 0; i < 120; i++) {
+        await wait(100);
+        const b = box();
+        if (b && !b.hidden && b.querySelector('.pv-page canvas') &&
+            b.querySelector('.pv-page .pv-text span')) { ready = true; break; }
+      }
+      const b = box();
+      const diag = (b ? ((b.querySelector('.pv-status') || {}).textContent || '')
+        + ' | page=' + (b.querySelector('.pv-page') ? 'yes' : 'no')
+        + ' canvas=' + (b.querySelector('canvas') ? 'yes' : 'no')
+        + ' text=' + (b.querySelector('.pv-text') ? 'yes' : 'no') : 'nobox');
+      const pageEl = b ? b.querySelector('.pv-page') : null;
+      const canvas = pageEl ? pageEl.querySelector('canvas') : null;
+      const textEl = pageEl ? pageEl.querySelector('.pv-text') : null;
+      // 关标签会拆掉查看器 DOM，图标 href 要在关闭前取
+      const thumbsUse = b ? b.querySelector('[data-pv="thumbs"] use') : null;
+      const thumbsIcon = thumbsUse ? thumbsUse.getAttribute('href') : '';
+      const thumbsBtn0 = b ? b.querySelector('[data-pv="thumbs"]') : null;
+      const thumbsMeta = {
+        title: thumbsBtn0 ? thumbsBtn0.getAttribute('title') : '',
+        label: thumbsBtn0 ? thumbsBtn0.getAttribute('aria-label') : '',
+      };
+      const spans = textEl ? [...textEl.querySelectorAll('span')] : [];
+      const text = spans.map((s) => s.textContent).join('\\n').trim();
+      const spanColor = spans[0] ? getComputedStyle(spans[0]).color : '';
+      const layerFactor0 = textEl ? parseFloat(textEl.style.getPropertyValue('--total-scale-factor')) : 0;
+      const layerW = textEl ? textEl.getBoundingClientRect().width : 0;
+      const canvasW = canvas ? canvas.getBoundingClientRect().width : 0;
+      const pvBar = b ? b.querySelector('.pv-bar') : null;
+      const pvBarBorder = (() => {
+        if (!pvBar) return null;
+        const cs = getComputedStyle(pvBar);
+        return {
+          topStyle: cs.borderTopStyle, topColor: cs.borderTopColor, topWidth: parseFloat(cs.borderTopWidth),
+          bottomStyle: cs.borderBottomStyle, bottomColor: cs.borderBottomColor, bottomWidth: parseFloat(cs.borderBottomWidth),
+        };
+      })();
+      // 拖选：Range 横跨文字层的 span，浏览器原生选区应拿到 PDF 里的文字
+      let selText = '';
+      if (spans.length) {
+        const r = document.createRange();
+        const first = spans[0];
+        const last = spans[spans.length - 1];
+        r.setStart(first.firstChild || first, 0);
+        const ln = last.firstChild || last;
+        r.setEnd(ln, ln.textContent ? ln.textContent.length : 0);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        selText = sel.toString().trim();
+      }
+
+      // 文字层盖在画布之上：命中测试应拿到 span 而不是 canvas（否则鼠标拖不到文字）
+      let hitTag = '';
+      if (canvas && spans[0]) {
+        const sr = spans[0].getBoundingClientRect();
+        const cr = canvas.getBoundingClientRect();
+        if (sr.width > 0 && sr.height > 0 && sr.top >= cr.top - 2 && sr.top <= Math.max(cr.bottom, window.innerHeight)) {
+          const el = document.elementFromPoint(sr.left + Math.min(4, sr.width / 2), sr.top + sr.height / 2);
+          hitTag = el ? el.tagName.toLowerCase() : '';
+        }
+      }
+
+      // 缩放 +（×1.2）：旧文字层随页释放取消、按新比例重建，--total-scale-factor 跟着变
+      const zoomBtn = b ? b.querySelector('[data-pv="in"]') : null;
+      if (zoomBtn) zoomBtn.click();
+      let zoomReady = false;
+      let layerFactor1 = layerFactor0;
+      for (let i = 0; i < 80; i++) {
+        await wait(100);
+        const b2 = box();
+        const t2 = b2 ? b2.querySelector('.pv-page .pv-text') : null;
+        const f = t2 ? parseFloat(t2.style.getPropertyValue('--total-scale-factor')) : 0;
+        if (t2 && t2 !== textEl && t2.querySelector('span') && f > layerFactor0 * 1.1) {
+          zoomReady = true; layerFactor1 = f; break;
+        }
+      }
+      const oldDetached = textEl ? !textEl.isConnected : false;
+
+      // 页面目录缩略图（放在文字层 / 缩放断言之后：展开侧栏会挤窄页面、触发重渲染）：
+      // 只有侧栏装的是 PDF 目录时才有顶部边线，颜色与工具条上下边线一致
+      const thumbsBtn = b ? b.querySelector('[data-pv="thumbs"]') : null;
+      if (thumbsBtn) thumbsBtn.click();
+      let thumbsReady = false;
+      for (let i = 0; i < 60; i++) {
+        await wait(50);
+        const o = document.querySelector('#outline');
+        if (o && !o.hidden && o.querySelector('.pv-thumbs')) { thumbsReady = true; break; }
+      }
+      const outlineWithThumbs = (() => {
+        const o = document.querySelector('#outline');
+        if (!o) return null;
+        const cs = getComputedStyle(o);
+        return {
+          ready: thumbsReady, cls: o.classList.contains('is-pdf-thumbs'), hidden: o.hidden,
+          topStyle: cs.borderTopStyle, topColor: cs.borderTopColor, topWidth: parseFloat(cs.borderTopWidth),
+        };
+      })();
+
+      // 关标签：查看器收起、文字层 DOM 清空
+      await T.closeTab(PATH);
+      await wait(200);
+      const b3 = box();
+      const after = {
+        boxHidden: b3 ? b3.hidden : null,
+        textLayers: b3 ? b3.querySelectorAll('.pv-text').length : -1,
+        outlineCls: document.querySelector('#outline') ? document.querySelector('#outline').classList.contains('is-pdf-thumbs') : null,
+      };
+      // 普通 md 文档：侧栏是大纲，不应带 PDF 目录的顶部边线
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      await wait(250);
+      const outlineWithMd = (() => {
+        const o = document.querySelector('#outline');
+        if (!o) return null;
+        const cs = getComputedStyle(o);
+        return { cls: o.classList.contains('is-pdf-thumbs'), topStyle: cs.borderTopStyle };
+      })();
+      await T.closeTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      return {
+        ready, diag, text, selText, spanColor, hitTag,
+        layerW, canvasW, layerFactor0, zoomReady, layerFactor1, oldDetached, after,
+        outlineWithThumbs, outlineWithMd,
+        thumbsIcon, thumbsMeta, pvBarBorder,
+        hasThumbsNavSymbol: !!document.querySelector('#i-thumbs-nav'),
+        hasOldThumbsSymbol: !!document.querySelector('#i-thumbs'),
+        hasOldPagelistSymbol: !!document.querySelector('#i-pagelist'),
+        readTextDelta: cnt('read_text') - readTextBefore,
+        readPdfDelta: cnt('read_pdf') - readPdfBefore,
+      };
+    })()`);
+    ok(pdf.ready, `PDF 页渲染出 canvas 与文字层 span${pdf.ready ? '' : '（' + pdf.diag + '）'}`);
+    eq(pdf.readTextDelta, 0, 'PDF 不走 read_text（只调 read_pdf）');
+    eq(pdf.readPdfDelta, 1, '打开一份 PDF 只调一次 read_pdf');
+    eq(pdf.text, PDF_TEXT, '文字层文本与 PDF 内容一致');
+    eq(pdf.selText, PDF_TEXT, '选中文字层的文本等于 PDF 文字（Ctrl+C 复制内容）');
+    eq(pdf.spanColor, 'rgba(0, 0, 0, 0)', '文字层 span 透明（不重影，只负责选区）');
+    ok(Math.abs(pdf.layerW - pdf.canvasW) <= 1, `文字层宽与画布对齐（${pdf.layerW} vs ${pdf.canvasW}）`);
+    eq(pdf.hitTag, 'span', '文字层盖在画布之上（命中测试为 span）');
+    ok(pdf.zoomReady, '缩放后文字层按新比例重建');
+    ok(pdf.layerFactor1 > pdf.layerFactor0 * 1.1, `缩放后 --total-scale-factor 跟随变大（${pdf.layerFactor0} → ${pdf.layerFactor1}）`);
+    ok(pdf.oldDetached, '缩放后旧文字层已随页释放移除');
+    eq(pdf.after.boxHidden, true, '关闭 PDF 标签后查看器收起');
+    eq(pdf.after.textLayers, 0, '关闭 PDF 标签后文字层 DOM 清空');
+    eq(pdf.thumbsIcon, '#i-thumbs-nav', 'PDF 缩略图导航按钮用竖排三方块 + 实心向下箭头图标（i-thumbs-nav）');
+    eq(pdf.thumbsMeta.title, '缩略图导航', 'PDF 工具条按钮 title 为「缩略图导航」');
+    eq(pdf.thumbsMeta.label, '缩略图导航', 'PDF 工具条按钮 aria-label 为「缩略图导航」');
+    // 宽度会被吸附到设备像素（DPR 1.5 时 1px 报 0.667px），只断言「有实线边框」+ 同色
+    ok(pdf.pvBarBorder && pdf.pvBarBorder.topStyle === 'solid' && pdf.pvBarBorder.topWidth > 0,
+      `PDF 工具条有上边线（${pdf.pvBarBorder ? pdf.pvBarBorder.topWidth + 'px ' + pdf.pvBarBorder.topStyle : '?'}）`);
+    ok(pdf.pvBarBorder && pdf.pvBarBorder.bottomStyle === 'solid' && pdf.pvBarBorder.bottomWidth > 0,
+      `PDF 工具条有底边线（${pdf.pvBarBorder ? pdf.pvBarBorder.bottomWidth + 'px ' + pdf.pvBarBorder.bottomStyle : '?'}）`);
+    eq(pdf.pvBarBorder && pdf.pvBarBorder.topColor, pdf.pvBarBorder && pdf.pvBarBorder.bottomColor,
+      'PDF 工具条上边线与底边线同色');
+    ok(pdf.outlineWithThumbs && pdf.outlineWithThumbs.ready, 'PDF 页面目录可展开（侧栏出现 .pv-thumbs）');
+    ok(pdf.outlineWithThumbs && pdf.outlineWithThumbs.cls === true && pdf.outlineWithThumbs.topStyle === 'solid' && pdf.outlineWithThumbs.topWidth > 0,
+      `PDF 页面目录侧栏有顶部边线（${pdf.outlineWithThumbs ? pdf.outlineWithThumbs.topWidth + 'px ' + pdf.outlineWithThumbs.topStyle : '?'}）`);
+    eq(pdf.outlineWithThumbs && pdf.outlineWithThumbs.topColor, pdf.pvBarBorder && pdf.pvBarBorder.topColor,
+      'PDF 页面目录顶部边线与工具条边线同色');
+    eq(pdf.after.outlineCls, false, '关闭 PDF 标签后侧栏摘掉目录标记');
+    eq(pdf.outlineWithMd && pdf.outlineWithMd.cls, false, '普通 md 文档的侧栏不带 PDF 目录标记');
+    eq(pdf.outlineWithMd && pdf.outlineWithMd.topStyle, 'none', '普通 md 文档的大纲侧栏无顶部边线');
+    eq(pdf.hasThumbsNavSymbol, true, 'index.html 定义了 i-thumbs-nav 符号');
+    eq(pdf.hasOldThumbsSymbol, false, '旧的九宫格 i-thumbs 符号已移除（无残留）');
+    eq(pdf.hasOldPagelistSymbol, false, '旧的清单 i-pagelist 符号已移除（无残留）');
+
+    console.log('\n[PDF 文字层：拖选经过行间空白]');
+    // 回归：从文字行拖到行间空白（没有 span 的区域）时，选区应停在上一行末尾；修复前
+    // Chromium 会把终点解析到 .pv-text 容器末尾，选区闪一下并多选后面一大段。
+    const selOpen = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await T.closeAllTabs();
+      await T.openTab(${JSON.stringify(PDF_FIXTURE.path)});
+      const box = () => document.querySelector('#pdfview');
+      let okReady = false;
+      for (let i = 0; i < 120; i++) {
+        await wait(100);
+        const b = box();
+        const tl = b ? b.querySelector('.pv-page .pv-text') : null;
+        if (tl && tl.querySelectorAll('span').length >= 2 && tl.querySelector('.endOfContent')) { okReady = true; break; }
+      }
+      const tl = okReady ? box().querySelector('.pv-page .pv-text') : null;
+      const spans = tl ? [...tl.querySelectorAll('span')] : [];
+      const rect = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+      return { okReady, spans: spans.map((s) => ({ t: s.textContent, ...rect(s) })) };
+    })()`);
+    ok(selOpen.okReady, '多行 PDF 文字层就绪且带选区挡板（.endOfContent）');
+    eq(selOpen.spans.length, 2, 'PDF 两行文字各一个 span');
+    const l1 = PDF_TEXT.split('\n')[0];
+    const l2 = PDF_TEXT.split('\n')[1];
+    const r1 = selOpen.spans[0] || { x: 0, y: 0, w: 1, h: 1 };
+    const r2 = selOpen.spans[1] || { x: 0, y: 0, w: 1, h: 1 };
+    const mx = Math.round(r1.x + Math.min(20, r1.w / 3));
+    const my1 = Math.round(r1.y + r1.h / 2);
+    const gapY = Math.round((r1.y + r1.h + r2.y) / 2);
+    const my2 = Math.round(r2.y + r2.h / 2);
+    ok(gapY > r1.y + r1.h && gapY < r2.y, '行间取点落在两行文字之间的空白区');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: mx, y: my1, button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx + 12, y: my1, button: 'left', buttons: 1 });
+    await sleep(60);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: gapY, button: 'left', buttons: 1 });
+    await sleep(100);
+    const gapSel = await evaluate('window.getSelection().toString()');
+    const gapHit = await evaluate(`(() => { const el = document.elementFromPoint(${mx}, ${gapY}); return el ? String(el.className) : ''; })()`);
+    eq(gapHit, 'endOfContent', '行间空白处命中选区挡板（不是文字层容器）');
+    ok(gapSel.length > 0 && l1.endsWith(gapSel), `滑到行间空白时选区停在第一行末尾（实际：${JSON.stringify(gapSel)}）`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: my2, button: 'left', buttons: 1 });
+    await sleep(100);
+    const row2Sel = await evaluate('window.getSelection().toString()');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: mx, y: my2, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(80);
+    ok(row2Sel.includes('\n' + l2.slice(0, 1)), `滑进第二行后选区自然跨行扩展（实际：${JSON.stringify(row2Sel)}）`);
+    const selDone = await evaluate(`(() => {
+      const tl = document.querySelector('#pdfview .pv-text');
+      const end = tl ? tl.querySelector('.endOfContent') : null;
+      return {
+        selecting: tl ? tl.classList.contains('selecting') : null,
+        endBack: !!end && end.parentElement === tl,
+        endCount: tl ? tl.querySelectorAll('.endOfContent').length : -1,
+      };
+    })()`);
+    eq(selDone.selecting, false, '松开鼠标后 .selecting 解除');
+    eq(selDone.endBack, true, '松开鼠标后选区挡板归位到文字层末尾');
+    eq(selDone.endCount, 1, '文字层里只有一个选区挡板');
+    await evaluate(`(async () => { const T = await import('./js/tabs.js'); await T.closeAllTabs(); })()`);
+
+    console.log('\n[PDF 文字层：只建视口内的页 + 悬停预热 + 滚入补齐]');
+    // 文字层走低优先级队列：1.5 屏预渲染范围内的页只出 canvas、不建文字层；
+    // 滚停后再补视口内的页；指针移入（悬停预热）该页则不等 120ms 静默立即置顶建。
+    const lazy = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      await T.closeAllTabs();
+      await T.openTab(${JSON.stringify(PDF_FIXTURE.path)});
+      const box = () => document.querySelector('#pdfview');
+      const pg = (i) => {
+        const b = box();
+        return b ? b.querySelector('.pv-page[data-page="' + i + '"]') : null;
+      };
+      let can1 = false, can2 = false;
+      for (let i = 0; i < 120; i++) {
+        await wait(100);
+        const p1 = pg(1), p2 = pg(2);
+        if (p1 && p1.querySelector('canvas') && p1.querySelector('.pv-text span')) can1 = true;
+        if (p2 && p2.querySelector('canvas')) can2 = true;
+        if (can1 && can2) break;
+      }
+      // 等足 500ms（远超滚动静默 120ms）：视口外的第 2 页不应被建文字层
+      await wait(500);
+      const p2 = pg(2);
+      const sc = box() ? box().querySelector('.pv-scroll') : null;
+      const before = {
+        can1, can2,
+        text1: !!(pg(1) && pg(1).querySelector('.pv-text')),
+        text2: !!(p2 && p2.querySelector('.pv-text')),
+        top2: p2 ? p2.getBoundingClientRect().top : 0,
+        bottomSc: sc ? sc.getBoundingClientRect().bottom : 0,
+      };
+      // 滚到第 2 页并立刻在它上面派发 pointerover（悬停预热路径）：文字层应补齐且只有一份
+      let scrolled = false;
+      if (sc && p2) {
+        sc.scrollTop += p2.getBoundingClientRect().top - sc.getBoundingClientRect().top;
+        scrolled = true;
+        p2.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+      }
+      let text2 = false;
+      for (let i = 0; i < 80; i++) {
+        await wait(100);
+        const q2 = pg(2);
+        if (q2 && q2.querySelector('.pv-text span')) { text2 = true; break; }
+      }
+      const after = {
+        scrolled,
+        text2,
+        count2: pg(2) ? pg(2).querySelectorAll('.pv-text').length : -1,
+        text2SpanText: pg(2) && pg(2).querySelector('.pv-text span')
+          ? pg(2).querySelector('.pv-text span').textContent : '',
+      };
+      await T.closeAllTabs();
+      return { before, after };
+    })()`);
+    ok(lazy.before.can1, 'PDF 第 1 页画布与文字层就绪');
+    ok(lazy.before.can2, '1.5 屏预渲染范围内第 2 页画布已渲染');
+    ok(lazy.before.top2 >= lazy.before.bottomSc, '第 2 页在视口之外但处于预渲染范围内');
+    eq(lazy.before.text2, false, '视口外预渲染页不建文字层（不白建）');
+    eq(lazy.before.text1, true, '视口内第 1 页有文字层');
+    ok(lazy.after.scrolled, '已滚动到第 2 页并触发悬停预热');
+    ok(lazy.after.text2, '滚入视口后第 2 页文字层补齐');
+    eq(lazy.after.count2, 1, '第 2 页文字层不重复创建');
+    eq(lazy.after.text2SpanText, PDF_TEXT2, '第 2 页文字层内容正确');
+
+    console.log('\n[PDF 标签：页面缩略图栏状态随标签保持]');
+    // 回归：在 PDF 标签 A 展开页面目录后切到未展开的 PDF 标签 B，再切回 A：
+    // A 的右侧页面目录应仍展开；B 全程保持收起；关闭 A 后重新打开恢复默认收起。
+    // 分段 evaluate（每段一次切换）：不让单个 CDP 调用里的多次等待累计到 30s 超时。
+    const TH = `
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = () => document.querySelector('#pdfview');
+      const obox = () => document.querySelector('#outline');
+      const snap = () => {
+        const b = box(), o = obox();
+        const btn = b ? b.querySelector('[data-pv="thumbs"]') : null;
+        return {
+          outlineHidden: o ? o.hidden : null,
+          thumbsDom: o ? o.querySelectorAll('.pv-thumbs').length : -1,
+          thumbItems: o ? o.querySelectorAll('.pv-thumb').length : -1,
+          btnOn: btn ? btn.classList.contains('is-on') : null,
+          pressed: btn ? btn.getAttribute('aria-pressed') : null,
+        };
+      };
+      const ready = () => {
+        const b = box();
+        return !!(b && !b.hidden && b.querySelector('.pv-page .pv-text span'));
+      };
+    `;
+    const PATH_A = JSON.stringify(PDF_FIXTURE.path);
+    const PATH_B = JSON.stringify(PDF_FIXTURE2.path);
+    const thA = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${TH}
+      await T.closeAllTabs();
+      await T.openTab(${PATH_A});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      const before = snap();
+      const btn = box() ? box().querySelector('[data-pv="thumbs"]') : null;
+      if (btn) btn.click();
+      await wait(200);
+      return { before, aOpen: snap() };
+    })()`);
+    const thB = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${TH}
+      await T.openTab(${PATH_B});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      await wait(150);
+      return { bInit: snap() };
+    })()`);
+    const thBackA = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${TH}
+      await T.activateTab(${PATH_A});
+      let n = 0;
+      while (n < 60 && !(ready() && !obox().hidden && !!obox().querySelector('.pv-thumbs'))) { await wait(100); n += 1; }
+      await wait(150);
+      return { aBack: snap() };
+    })()`);
+    const thBackB = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${TH}
+      await T.activateTab(${PATH_B});
+      let n = 0;
+      while (n < 60 && !(ready() && obox().hidden && !obox().querySelector('.pv-thumbs'))) { await wait(100); n += 1; }
+      await wait(150);
+      return { bBack: snap() };
+    })()`);
+    const thReopen = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${TH}
+      await T.closeTab(${PATH_A});
+      await wait(300);
+      await T.openTab(${PATH_A});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      await wait(150);
+      const aReopen = snap();
+      await T.closeAllTabs();
+      return { aReopen };
+    })()`);
+    eq(thA.before.outlineHidden, true, '初始：A 未展开时页面目录收起');
+    eq(thA.aOpen.outlineHidden, false, 'A 打开页面目录：右侧面板可见');
+    eq(thA.aOpen.thumbsDom, 1, 'A 打开页面目录：缩略图列表已建');
+    eq(thA.aOpen.thumbItems, 2, 'A 缩略图数量等于页数');
+    eq(thA.aOpen.btnOn, true, 'A 打开页面目录：目录按钮选中');
+    eq(thB.bInit.outlineHidden, true, '切到 B：B 的页面目录保持默认收起');
+    eq(thB.bInit.btnOn, false, 'B 的目录按钮未选中');
+    eq(thBackA.aBack.outlineHidden, false, '切回 A：页面目录仍展开（状态保持）');
+    eq(thBackA.aBack.thumbsDom, 1, '切回 A：缩略图列表按标签状态重建');
+    eq(thBackA.aBack.thumbItems, 2, '切回 A：缩略图数量正确');
+    eq(thBackA.aBack.btnOn, true, '切回 A：目录按钮仍选中');
+    eq(thBackA.aBack.pressed, 'true', '切回 A：aria-pressed 同步');
+    eq(thBackB.bBack.outlineHidden, true, '切回 B：B 仍收起（A 的展开不串到 B）');
+    eq(thBackB.bBack.btnOn, false, '切回 B：目录按钮仍未选中');
+    eq(thReopen.aReopen.outlineHidden, true, '关闭 A 再打开：状态丢弃，默认收起');
+    eq(thReopen.aReopen.btnOn, false, '关闭 A 再打开：目录按钮未选中');
+
+    console.log('\n[PDF 标签：缩放与位置随标签保持]');
+    // 回归：A 点 1:1 并滚到页中，切到 B 再切回 A —— 缩放模式、比例与阅读位置都应保持；
+    // B 全程仍默认适应窗口 + 顶部；关闭 A 再打开则状态丢弃（仅内存、按标签、不进会话恢复）。
+    const PV = `
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = () => document.querySelector('#pdfview');
+      const sc = () => (box() ? box().querySelector('.pv-scroll') : null);
+      const btn = (k) => (box() ? box().querySelector('[data-pv="' + k + '"]') : null);
+      const snap = () => ({
+        pct: box() && box().querySelector('.pv-pct') ? box().querySelector('.pv-pct').value : '',
+        fitOn: !!(btn('fit') && btn('fit').classList.contains('is-on')),
+        actualOn: !!(btn('actual') && btn('actual').classList.contains('is-on')),
+        top: sc() ? Math.round(sc().scrollTop) : -1,
+        pageno: box() && box().querySelector('.pv-pageno') ? box().querySelector('.pv-pageno').value : '',
+      });
+      const ready = () => {
+        const b = box();
+        return !!(b && !b.hidden && b.querySelector('.pv-page canvas'));
+      };
+    `;
+    const pvA = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${PV}
+      await T.closeAllTabs();
+      await T.openTab(${JSON.stringify(PDF_FIXTURE.path)});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      await wait(150);
+      const init = snap();
+      btn('actual').click();
+      await wait(200);
+      const at100 = snap();
+      // 滚到页面中部：位置恢复要按「页 + 页内比例」还原，不只是回到顶部
+      const s = sc();
+      const max = Math.max(0, s.scrollHeight - s.clientHeight);
+      s.scrollTop = Math.round(max * 0.6);
+      await wait(300);
+      const scrolled = snap();
+      return { init, at100, scrolled };
+    })()`);
+    const pvB = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${PV}
+      await T.openTab(${JSON.stringify(PDF_FIXTURE2.path)});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      await wait(200);
+      return { b: snap() };
+    })()`);
+    const pvBackA = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${PV}
+      await T.activateTab(${JSON.stringify(PDF_FIXTURE.path)});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      await wait(250);
+      return { a: snap() };
+    })()`);
+    const pvReopen = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      ${PV}
+      await T.closeTab(${JSON.stringify(PDF_FIXTURE.path)});
+      await wait(250);
+      await T.openTab(${JSON.stringify(PDF_FIXTURE.path)});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      await wait(200);
+      const a = snap();
+      await T.closeAllTabs();
+      return { a };
+    })()`);
+    eq(pvA.init.fitOn, true, '初始打开：默认适应窗口');
+    eq(pvA.init.actualOn, false, '初始打开：实际大小未高亮');
+    ok(pvA.init.top < 40, `初始打开：停在顶部附近（scrollTop=${pvA.init.top}）`);
+    eq(pvA.at100.pct, '100%', '点实际大小：比例显示 100%');
+    eq(pvA.at100.actualOn, true, '点实际大小：1:1 按钮高亮');
+    eq(pvA.at100.fitOn, false, '点实际大小：适应窗口取消高亮');
+    ok(pvA.scrolled.top > 0, `已滚到页中（scrollTop=${pvA.scrolled.top}）`);
+    eq(pvB.b.fitOn, true, '切到 B：默认适应窗口（不受 A 的 1:1 影响）');
+    eq(pvB.b.actualOn, false, '切到 B：1:1 未高亮');
+    eq(pvB.b.top, pvA.init.top, '切到 B：停在顶部（与初始一致）');
+    eq(pvBackA.a.pct, '100%', '切回 A：缩放比例保持 100%');
+    eq(pvBackA.a.actualOn, true, '切回 A：1:1 按钮仍高亮');
+    eq(pvBackA.a.fitOn, false, '切回 A：适应窗口仍未高亮');
+    ok(Math.abs(pvBackA.a.top - pvA.scrolled.top) <= 2,
+      `切回 A：阅读位置保持（${pvBackA.a.top} vs ${pvA.scrolled.top}）`);
+    eq(pvBackA.a.pageno, pvA.scrolled.pageno, '切回 A：页码与切走前一致');
+    eq(pvReopen.a.fitOn, true, '关闭 A 再打开：状态丢弃，回到默认适应窗口');
+    eq(pvReopen.a.actualOn, false, '关闭 A 再打开：1:1 未高亮');
+    eq(pvReopen.a.top, pvA.init.top, '关闭 A 再打开：回到顶部（与初始一致）');
+
+    /* ── 视图状态随会话落盘 ─────────────────────────────── */
+    console.log('\n[视图状态随会话落盘（重启可恢复）]');
+    // 退出软件再打开时，PDF / 图片的缩放与位置由 state.json 恢复。这里核对滚动 / 缩放后
+    // 防抖写盘真正写到 disk 的内容里有对应字段；读回校验与查看器恢复由单测 + 上面的切标签用例覆盖。
+    const pvDisk = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = () => document.querySelector('#pdfview');
+      const ready = () => { const b = box(); return !!(b && !b.hidden && b.querySelector('.pv-page canvas')); };
+      const lastState = () => {
+        const a = window.__E2E_STATE_WRITES__ || [];
+        return a.length ? a[a.length - 1].req.state : null;
+      };
+      const tabOf = (st, name) => {
+        const t = st && st.session.tabs.find((x) => x.path.toLowerCase().endsWith('/' + name));
+        return t || null;
+      };
+      await T.closeAllTabs();
+      await wait(100);
+      window.__E2E_STATE_WRITES__ = [];
+      await T.openTab(${JSON.stringify(PDF_FIXTURE.path)});
+      let n = 0;
+      while (n < 60 && !ready()) { await wait(100); n += 1; }
+      await wait(150);
+      // 展开缩略图栏 + 点 1:1 + 滚到页中
+      box().querySelector('[data-pv="thumbs"]').click();
+      await wait(120);
+      box().querySelector('[data-pv="actual"]').click();
+      await wait(200);
+      const sc = box().querySelector('.pv-scroll');
+      sc.scrollTop = Math.round(Math.max(0, sc.scrollHeight - sc.clientHeight) * 0.5);
+      await wait(700);   // 等 400ms 防抖写盘落一次
+      const pdfDisk = tabOf(lastState(), 'sample.pdf');
+      // 再开一张图片并缩放到 150%：写盘里应同时有 PDF 与图片两个标签的状态
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      await wait(300);
+      const ip = document.querySelector('#imgview .iv-pct');
+      ip.focus(); ip.value = '150'; ip.blur();
+      await wait(700);
+      const both = lastState();
+      const imgDisk = tabOf(both, 'logo.png');
+      const pdfAgain = tabOf(both, 'sample.pdf');
+      // 关闭图片标签：快照里该标签与它的视图状态一起消失
+      await T.closeTab(${JSON.stringify(E2E_ROOT + '/logo.png')});
+      const imgAfter = tabOf(S.snapshot(), 'logo.png');
+      await T.closeAllTabs();
+      return { pdfDisk, imgDisk, pdfAgain, imgAfter };
+    })()`);
+    ok(pvDisk.pdfDisk && !!pvDisk.pdfDisk.pdfView, '写盘快照含 PDF 视图状态');
+    eq(pvDisk.pdfDisk && pvDisk.pdfDisk.pdfView.fit, false, '写盘：PDF 为手动缩放（fit=false）');
+    ok(pvDisk.pdfDisk && Math.abs(pvDisk.pdfDisk.pdfView.scale - 1) < 1e-6,
+      `写盘：比例 100%（${pvDisk.pdfDisk && pvDisk.pdfDisk.pdfView.scale}）`);
+    ok(pvDisk.pdfDisk && !!pvDisk.pdfDisk.pdfView.pos
+      && Number.isInteger(pvDisk.pdfDisk.pdfView.pos.idx)
+      && pvDisk.pdfDisk.pdfView.pos.ratio >= 0 && pvDisk.pdfDisk.pdfView.pos.ratio <= 1,
+      '写盘：阅读位置含页索引与页内比例');
+    eq(pvDisk.pdfDisk && pvDisk.pdfDisk.pdfThumbsOpen, true, '写盘：缩略图栏展开状态一并保存');
+    ok(pvDisk.imgDisk && !!pvDisk.imgDisk.imgView, '写盘快照含图片视图状态');
+    ok(pvDisk.imgDisk && pvDisk.imgDisk.imgView.path.toLowerCase().endsWith('/logo.png'),
+      '写盘：图片视图路径与标签一致');
+    ok(pvDisk.imgDisk && Math.abs(pvDisk.imgDisk.imgView.scale - 1.5) < 1e-6, '写盘：图片比例 150%');
+    ok(pvDisk.pdfAgain && !!pvDisk.pdfAgain.pdfView, '多标签同时打开：PDF 状态仍在同一份快照里');
+    eq(pvDisk.imgAfter, null, '关闭图片标签：快照里不再有该标签及视图状态');
+
+    /* ── 缺失文件错误条：关闭按钮 + 关标签后清理 ─────────── */
+    console.log('\n[缺失文件错误条：关闭按钮与清理]');
+    const errRes = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const bar = () => document.querySelector('#errbar');
+      const visible = () => { const b = bar(); return !!b && !b.hidden; };
+      const waitVisible = async (want) => {
+        for (let i = 0; i < 120; i++) { await wait(40); if (visible() === want) return true; }
+        return false;
+      };
+      const ROOT = ${JSON.stringify(E2E_ROOT)};
+      const MISSING = ROOT + '/sub/笔记-改名.md';
+      const MISSING_NAME = '笔记-改名.md';
+      const README = ROOT + '/readme.md';
+      const PNG = ROOT + '/logo.png';
+
+      // 复现「标签还在、文件没了」：先正常打开让标签落位，再清掉它的正文缓存并让 read_text
+      // 报找不到（等价于打开后文件被删、切回该标签时重新读取）。夹具里的「笔记-改名.md」
+      // 有独有 mtime，改名认领逻辑不会把别的文件误认成它。
+      const dropCache = () => {
+        const t = S.state.session.tabs.find((x) => x.path.endsWith(MISSING_NAME));
+        if (t) { t.text = null; t.missing = false; }
+        window.__E2E_READ_FAIL__ = [MISSING];
+      };
+
+      await T.closeAllTabs();
+      window.__E2E_READ_FAIL__ = null;
+      // 前面的用例中途重新导航过一次页面，夹具回到初始模型；重演改名拿一个独有 mtime 的样本
+      window.__E2E_RENAME__('C:/e2e/sub/笔记.md', 'C:/e2e/sub/笔记-改名.md');
+      await T.openTab(README);
+      await wait(150);
+      await T.openTab(MISSING);
+      await wait(250);
+      dropCache();
+      await T.activateTab(MISSING);   // 重新激活 → showTab 里 !tab.text → readText 失败 → showErrBar
+      const shown = await waitVisible(true);
+      const b = bar();
+      const closeBtn = b ? b.querySelector('[data-err="close"]') : null;
+      const barRect = b ? b.getBoundingClientRect() : null;
+      const closeRect = closeBtn ? closeBtn.getBoundingClientRect() : null;
+      const info = {
+        shown,
+        text: b && b.querySelector('.bar-text') ? b.querySelector('.bar-text').textContent : '',
+        btnCount: b ? b.querySelectorAll('button').length : -1,
+        hasRetry: !!(b && b.querySelector('[data-err="retry"]')),
+        hasClose: !!closeBtn,
+        closeIcon: closeBtn && closeBtn.querySelector('use') ? closeBtn.querySelector('use').getAttribute('href') : '',
+        closeTitle: closeBtn ? closeBtn.getAttribute('title') : '',
+        closeLast: !!b && b.lastElementChild === closeBtn,
+        closeBorder: closeBtn ? getComputedStyle(closeBtn).borderStyle : '',
+        closeBg: closeBtn ? getComputedStyle(closeBtn).backgroundColor : '',
+        closeRight: !!(barRect && closeRect) && (barRect.right - closeRect.right) <= 20,
+      };
+
+      // 2) 点关闭按钮：错误条收起，但标签还在（只收提示不关标签）
+      if (closeBtn) closeBtn.click();
+      await wait(80);
+      info.hiddenAfterClose = !visible();
+      info.tabKeptAfterClose = [...document.querySelectorAll('#tabs .tab')].some((t) => t.textContent.includes(MISSING_NAME));
+
+      // 3) 切走再切回缺失标签：重新读取仍失败，错误条重新出现
+      await T.activateTab(README);
+      info.hiddenOnOtherTab = await waitVisible(false);
+      await T.activateTab(MISSING);
+      info.reshownAfterBack = await waitVisible(true);
+
+      // 4) 关闭缺失标签、相邻是文档标签 → 错误条收起
+      await T.closeTab(MISSING);
+      info.hiddenAfterCloseTabDoc = await waitVisible(false);
+
+      // 5) 相邻是图片标签：图片分支原来不走文档分支的清理，关掉缺失标签后错误条会挂着
+      await T.openTab(PNG);
+      await wait(200);
+      window.__E2E_READ_FAIL__ = null;
+      await T.openTab(MISSING);
+      await wait(250);
+      dropCache();
+      await T.activateTab(PNG);
+      await waitVisible(false);
+      await T.activateTab(MISSING);
+      info.shownBeforeImageClose = await waitVisible(true);
+      await T.closeTab(MISSING);
+      info.hiddenAfterCloseTabImage = await waitVisible(false);
+
+      // 6) 缺失标签是最后一个：关掉后回到空状态，错误条也要收起
+      await T.closeAllTabs();
+      window.__E2E_READ_FAIL__ = null;
+      await T.openTab(README);
+      await wait(150);
+      await T.openTab(MISSING);
+      await wait(250);
+      dropCache();
+      await T.activateTab(README);
+      await waitVisible(false);
+      await T.activateTab(MISSING);
+      info.shownBeforeLastClose = await waitVisible(true);
+      await T.closeTab(README);   // 先关掉非活动的邻居，只留缺失标签
+      await wait(80);
+      await T.closeTab(MISSING);
+      info.hiddenAfterCloseLastTab = await waitVisible(false);
+      info.emptyShown = !document.querySelector('#empty').hidden;
+
+      window.__E2E_READ_FAIL__ = null;
+      return info;
+    })()`);
+    ok(errRes.shown, '缺失文件的标签打开后显示「无法读取」错误条');
+    ok(errRes.text.includes('无法读取 笔记-改名.md') && errRes.text.includes('系统找不到指定的路径'),
+      '错误条文案是「无法读取 文件名：系统找不到指定的路径」');
+    ok(errRes.hasClose, '错误条有关闭按钮');
+    eq(errRes.btnCount, 1, '错误条只有一个按钮');
+    ok(!errRes.hasRetry, '错误条没有「重试」按钮');
+    ok(errRes.closeIcon === '#i-close' && errRes.closeLast, '错误条关闭按钮是 X 图标且在最右');
+    ok(errRes.closeTitle === '关闭', '错误条关闭按钮带「关闭」提示');
+    ok(errRes.closeBorder === 'none' && errRes.closeBg === 'rgba(0, 0, 0, 0)', '错误条关闭按钮无边框无底色');
+    ok(errRes.closeRight, '错误条关闭按钮靠右内边距');
+    ok(errRes.hiddenAfterClose && errRes.tabKeptAfterClose, '点关闭按钮只收起错误条，标签保留');
+    ok(errRes.hiddenOnOtherTab && errRes.reshownAfterBack, '切走再切回缺失标签，错误条重新出现');
+    ok(errRes.hiddenAfterCloseTabDoc, '关闭缺失标签（相邻为文档）后错误条收起');
+    ok(errRes.shownBeforeImageClose && errRes.hiddenAfterCloseTabImage, '关闭缺失标签（相邻为图片）后错误条收起');
+    ok(errRes.shownBeforeLastClose && errRes.hiddenAfterCloseLastTab && errRes.emptyShown,
+      '关闭最后一个缺失标签回到空状态后错误条收起');
 
     console.log(`\n结果：${pass} 通过，${fail} 失败`);
     return fail ? 1 : 0;

@@ -4,7 +4,7 @@
 import { state, saveState } from './state.js';
 import { $, esc } from './dom.js';
 import { scrollToAnchor } from './anchorscroll.js';
-import { isImage, isMedia, isCode } from './filetypes.js';
+import { isImage, isMedia, isPdf, isCode } from './filetypes.js';
 
 let observer = null;
 
@@ -43,7 +43,11 @@ export function clearOutline() {
     observer = null;
   }
   const box = $('#outline');
-  if (box) box.innerHTML = '';
+  if (box) {
+    box.innerHTML = '';
+    // 换回 MD 大纲 / 清空侧栏时摘掉 PDF 目录的顶部边线标记（见 pdfview.js buildThumbs）
+    box.classList.remove('is-pdf-thumbs');
+  }
 }
 
 /** 渲染完成后由 tabs / refresh 调用。文档无标题时入口置灰。 */
@@ -87,11 +91,14 @@ export function setOutline(v) {
 }
 
 /**
- * 大纲是「当前文档」的导航：无活动文档、当前是图片或代码文件时一律隐藏。
+ * 大纲是「当前文档」的导航：无活动文档、当前是图片 / 音视频 / 代码文件时一律隐藏。
  *
- * 图片 / 代码下强制隐藏但**不改 `state.settings.outline`**：那是个人的长期偏好，
+ * 这些标签下强制隐藏但**不改 `state.settings.outline`**：那是个人的长期偏好，
  * 打开一张图或一个脚本不该把它改掉——切回文档时用户原来的开关状态必须原样恢复。
- * 按钮在这两种标签下置灰，按了没意义（都没有标题可导航）。
+ * 按钮在这些标签下置灰，按了没意义（都没有标题可导航）。
+ *
+ * PDF 例外：右侧面板与页面目录共用（缩略图），显隐由 PDF 工具条的目录按钮控制、
+ * 默认收起（见 pdfview.js setThumbs / dispose），这里不碰 box.hidden，只把顶部大纲按钮置灰。
  */
 export function applyOutline() {
   const box = $('#outline');
@@ -99,13 +106,17 @@ export function applyOutline() {
   const active = state.session.active;
   const onImage = !!active && isImage(active);
   const onMedia = !!active && isMedia(active);
+  const onPdf = !!active && isPdf(active);
   const onCode = !!active && isCode(active);
-  const noOutline = onImage || onMedia || onCode;
-  if (box) box.hidden = !state.settings.outline || !active || noOutline;
+  const noOutline = onImage || onMedia || onPdf || onCode;
+  if (box && !onPdf) {
+    box.hidden = !state.settings.outline || !active || noOutline;
+    box.classList.remove('is-pdf-thumbs');
+  }
   if (btn && (!active || noOutline)) {
     btn.disabled = true;
     btn.classList.add('is-off');
-    btn.title = onImage ? '图片没有大纲' : onMedia ? '音视频没有大纲' : onCode ? '代码文件没有大纲' : '请先打开一份文件';
+    btn.title = onImage ? '图片没有大纲' : onMedia ? '音视频没有大纲' : onPdf ? 'PDF 没有大纲' : onCode ? '代码文件没有大纲' : '请先打开一份文件';
   }
 }
 
