@@ -8,7 +8,7 @@ import {
   FONT_SIZE_OPTS, LINE_HEIGHT_OPTS, NET_OPTS,
 } from './state.js';
 import { pickFolder, pickFile, openExternal, openCacheDir, errText, fileStat, errKind, takeStartupPath, takeStartupRejected } from './ipc.js';
-import { isMarkdownHref, isMediaHref, isImage, isMedia, isPdf, isTextTab, isCode, isPlain, isOpenable, isOffice } from './filetypes.js';
+import { isMarkdownHref, isMediaHref, isImage, isMedia, isPdf, isMind, isTextTab, isCode, isPlain, isOpenable, isOffice } from './filetypes.js';
 import { log, errMsg, initLog, swallow } from './log.js';
 import {
   initTheme, applyTheme, renderThemePanel, setTheme,
@@ -154,7 +154,7 @@ async function notifyRejected(rawPath) {
     await officeDialog(p);
     return;
   }
-  toast(`不支持打开「${baseName(p)}」；轻瞄专注查看 Markdown、代码、图片与音视频`, 'warn', 4000);
+  toast(`不支持打开「${baseName(p)}」；轻瞄专注查看 Markdown、PDF、脑图、代码、图片与音视频`, 'warn', 4000);
 }
 
 /**
@@ -173,7 +173,7 @@ async function openIncoming(rawPath) {
   try {
     await fileStat(p);
     if (isOffice(p)) await officeDialog(p);
-    else toast('不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频', 'warn');
+    else toast('不支持该文件类型；轻瞄专注查看 Markdown、PDF、脑图、代码、图片与音视频', 'warn');
     return false;
   } catch (e) {
     if (errKind(e) === 'not_a_file') return openFolder(p);
@@ -295,16 +295,17 @@ function renderSettingsPanel() {
   //  · 代码 / 配置视图走 #doc pre code —— line-height 固定 1.8、font-family: var(--font-mono) 写死，
   //    只有 font-size 是 .875em（相对正文字号），所以**字号仍有效**，行高与字体无效。
   //  · 纯文本视图（txt / rst / log / env / mdx）仍走代码视图，字号有效、字体跟随正文字体可调，
-  //    行高仍固定 1.8；网络策略无效。CSS 见 #doc .code-view.is-plain code。
-  //  · 图片 / 音视频 / PDF 查看器在独立的 #imgview / #mediaview / #pdfview 容器里，不在 #doc 内，四项全部无效。
-  //  · 它们都没有远程资源，网络策略自然也无效。
+  //    行高固定（文档正文类 txt/rst/mdx 为 2，log/env 为 1.8）；网络策略无效。CSS 见 #doc .code-view.is-plain code。
+  //  · 图片 / 音视频 / PDF / 脑图查看器在独立的 #imgview / #mediaview / #pdfview / #mindview 容器里，
+  //    不在 #doc 内，四项全部无效。它们也都没有远程资源，网络策略自然无效。
   const active = state.session.active;
   const onImage = !!active && isImage(active);
   const onMedia = !!active && isMedia(active);
   const onPdf = !!active && isPdf(active);
+  const onMind = !!active && isMind(active);
   const onCode = !!active && isCode(active);
   const onPlain = !!active && isPlain(active);
-  const onViewer = onImage || onMedia || onPdf;
+  const onViewer = onImage || onMedia || onPdf || onMind;
   const offSize = onViewer;
   const offLine = onViewer || onCode;
   const offFont = onViewer || (onCode && !onPlain);
@@ -312,8 +313,9 @@ function renderSettingsPanel() {
   const WHY_IMG = '图片预览不受此项影响（切回 Markdown 文档后可调）';
   const WHY_MEDIA = '音视频播放不受此项影响（切回 Markdown 文档后可调）';
   const WHY_PDF = 'PDF 查看不受此项影响（切回 Markdown 文档后可调）';
+  const WHY_MIND = '脑图查看不受此项影响（切回 Markdown 文档后可调）';
   const WHY_CODE = '代码 / 配置视图不受此项影响（切回 Markdown 文档后可调）';
-  const WHY_PLAIN_LINE = '纯文本视图行高固定为 1.8（切回 Markdown 文档后可调）';
+  const WHY_PLAIN_LINE = '纯文本视图行高固定（切回 Markdown 文档后可调）';
   const WHY_PLAIN_NET = '纯文本视图不受此项影响（切回 Markdown 文档后可调）';
   // 置灰行整行压暗并带悬停说明；whyText 传空串表示这一行不加说明
   const prow = (off, whyText, cls = 'prow-typo') =>
@@ -323,6 +325,7 @@ function renderSettingsPanel() {
     if (onImage) return WHY_IMG;
     if (onMedia) return WHY_MEDIA;
     if (onPdf) return WHY_PDF;
+    if (onMind) return WHY_MIND;
     if (onPlain) return kind === 'line' ? WHY_PLAIN_LINE : WHY_PLAIN_NET;
     return WHY_CODE;
   };
@@ -591,7 +594,7 @@ async function commitRootPath(input) {
     await fileStat(path);
     // 确实是个文件，但不在可打开范围里：办公文档走专用引导，其余明确提示不支持
     if (isOffice(path)) await officeDialog(path);
-    else toast('不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频', 'warn');
+    else toast('不支持该文件类型；轻瞄专注查看 Markdown、PDF、脑图、代码、图片与音视频', 'warn');
     return;
   } catch (e) {
     if (errKind(e) !== 'not_a_file') {

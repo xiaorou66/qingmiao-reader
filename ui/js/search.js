@@ -3,7 +3,7 @@
 
 import { state } from './state.js';
 import { $ } from './dom.js';
-import { isImage, isMedia, isPdf } from './filetypes.js';
+import { isImage, isMedia, isPdf, isMind } from './filetypes.js';
 import { scrollElementIntoView } from './anchorscroll.js';
 
 const MAX_HITS = 2000;
@@ -134,8 +134,8 @@ export function openSearch(initialQuery) {
 }
 
 /** 同步顶栏搜索按钮：无活动文档时置灰，随 renderTabs 在文档开关/切换时调用。
- *  图片 / 音视频 / PDF 标签同样置灰——它们没有可搜的文本（PDF 首版只渲染页面、无文字层），
- *  放行只会得到一条永远 0 命中的搜索栏。 */
+ *  图片 / 音视频 / PDF / 脑图标签同样置灰——它们没有可搜的文本（PDF 首版只渲染页面、无文字层；
+ *  脑图是独立查看器，不在 #doc 内），放行只会得到一条永远 0 命中的搜索栏。 */
 export function syncSearchBtn() {
   const btn = $('#btn-search');
   if (!btn) return;
@@ -144,10 +144,14 @@ export function syncSearchBtn() {
   const image = hasDoc && isImage(active);
   const media = hasDoc && isMedia(active);
   const pdf = hasDoc && isPdf(active);
-  btn.disabled = !hasDoc || image || media || pdf;
+  const mind = hasDoc && isMind(active);
+  btn.disabled = !hasDoc || image || media || pdf || mind;
   btn.title = !hasDoc
     ? '请先打开一份文件'
-    : (image ? '图片没有可查找的文字' : (media ? '音视频没有可查找的文字' : (pdf ? 'PDF 暂不支持文字查找' : '在文件中查找（Ctrl+F）')));
+    : (image ? '图片没有可查找的文字'
+      : (media ? '音视频没有可查找的文字'
+        : (pdf ? 'PDF 暂不支持文字查找'
+          : (mind ? '脑图暂不支持文字查找' : '在文件中查找（Ctrl+F）'))));
 }
 
 export function closeSearch() {

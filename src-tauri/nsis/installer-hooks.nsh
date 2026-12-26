@@ -152,6 +152,11 @@ LangString ^FontSize 0 "10"
   WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf\shell" "" "open"
   WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf\shell\open\command" "" '"$INSTDIR\qingmiaoreader.exe" "%1"'
 
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Mind" "" "脑图（XMind / FreeMind）"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Mind\DefaultIcon" "" "$INSTDIR\icons\filetype\mindmap.ico,0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Mind\shell" "" "open"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\QingMiaoReader.Mind\shell\open\command" "" '"$INSTDIR\qingmiaoreader.exe" "%1"'
+
   ; 2) 各扩展名的「打开方式」候选登记（默认程序仍由用户自己选）。
   ; QingMiaoReader.Markdown
   WriteRegStr SHELL_CONTEXT "Software\Classes\.md\OpenWithProgids" "QingMiaoReader.Markdown" ""
@@ -236,6 +241,9 @@ LangString ^FontSize 0 "10"
   WriteRegStr SHELL_CONTEXT "Software\Classes\.wxml\OpenWithProgids" "QingMiaoReader.Web" ""
   ; QingMiaoReader.Pdf
   WriteRegStr SHELL_CONTEXT "Software\Classes\.pdf\OpenWithProgids" "QingMiaoReader.Pdf" ""
+  ; QingMiaoReader.Mind
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.xmind\OpenWithProgids" "QingMiaoReader.Mind" ""
+  WriteRegStr SHELL_CONTEXT "Software\Classes\.mm\OpenWithProgids" "QingMiaoReader.Mind" ""
 
   ; 3) 兜底：未列入上述类别的新类型被交给轻瞄时，Windows 把默认程序记在按 exe 共用的
   ;    Applications\qingmiaoreader.exe 上，该键没有 DefaultIcon；这里给它一张通用文件图标。
@@ -310,6 +318,8 @@ LangString ^FontSize 0 "10"
   !insertmacro QM_AUTOFILE_ICON md markdown
   !insertmacro QM_AUTOFILE_ICON markdown markdown
   !insertmacro QM_AUTOFILE_ICON pdf pdf
+  !insertmacro QM_AUTOFILE_ICON xmind mindmap
+  !insertmacro QM_AUTOFILE_ICON mm mindmap
 
   ; 5) SHCNE_ASSOCCHANGED = 0x08000000；后两个参数是 PIDL 与名称，本节场景无意义，传 0。
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
@@ -358,6 +368,7 @@ LangString ^FontSize 0 "10"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.C"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.Web"
   DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.Pdf"
+  DeleteRegKey SHELL_CONTEXT "Software\Classes\QingMiaoReader.Mind"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.md\OpenWithProgids" "QingMiaoReader.Markdown"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.markdown\OpenWithProgids" "QingMiaoReader.Markdown"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.ts\OpenWithProgids" "QingMiaoReader.Code"
@@ -425,6 +436,8 @@ LangString ^FontSize 0 "10"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.htm\OpenWithProgids" "QingMiaoReader.Web"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.wxml\OpenWithProgids" "QingMiaoReader.Web"
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.pdf\OpenWithProgids" "QingMiaoReader.Pdf"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.xmind\OpenWithProgids" "QingMiaoReader.Mind"
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.mm\OpenWithProgids" "QingMiaoReader.Mind"
 
   ; 兜底图标指向安装目录里的 fallback.ico，卸载后文件已不存在——只在值是我们写的时删掉。
   ClearErrors
@@ -503,5 +516,7 @@ LangString ^FontSize 0 "10"
   !insertmacro QM_AUTOFILE_CLEAN md markdown
   !insertmacro QM_AUTOFILE_CLEAN markdown markdown
   !insertmacro QM_AUTOFILE_CLEAN pdf pdf
+  !insertmacro QM_AUTOFILE_CLEAN xmind mindmap
+  !insertmacro QM_AUTOFILE_CLEAN mm mindmap
 
 !macroend

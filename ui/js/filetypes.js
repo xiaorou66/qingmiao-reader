@@ -35,6 +35,15 @@ export const MEDIA_EXTS = [...VIDEO_EXTS, ...AUDIO_EXTS];
 export const PDF_EXTS = ['pdf'];
 
 /**
+ * 脑图扩展名（不含点号）。与后端 `main.rs` 的 `mindmap_mime_of` **一一对应**——
+ * 后端只按它放行 `read_mindmap` 与启动参数。支持 `.xmind`（ZIP 内 content.json /
+ * content.xml）与 `.mm`（FreeMind / Freeplane，纯 XML）；`.opml` 是后续候选，
+ * `.mmap` / `.emmx` 等私有格式不碰。实际格式由后端按内容嗅探，不看后缀。
+ * 走独立查看器分支（mindview.js），不进 markdown 管线，也不参与全文查找与全目录查找。
+ */
+export const MIND_EXTS = ['xmind', 'mm'];
+
+/**
  * 办公文档扩展名（Word / 表格 / 演示 / 版式文档）。这类文件版式、字体与表格
  * 信息重，本软件不解析其内容；命中时不按普通「不支持」一刀切，而是给出专用提示，
  * 引导用户用 WPS Office / Microsoft Office 打开。
@@ -85,7 +94,7 @@ export const CODE_EXTS = Object.keys(CODE_LANG);
  * 当前**能打开**的扩展名。目录树的灰显判定、计数口径、点击拦截都读这一份，
  * 不各自维护。
  */
-export const OPENABLE_EXTS = [...MD_EXTS, ...IMAGE_EXTS, ...CODE_EXTS, ...MEDIA_EXTS, ...PDF_EXTS];
+export const OPENABLE_EXTS = [...MD_EXTS, ...IMAGE_EXTS, ...CODE_EXTS, ...MEDIA_EXTS, ...PDF_EXTS, ...MIND_EXTS];
 
 /** 扩展名转义：拼进正则前处理 `.` `+` `#` 这类有特殊含义的字符，避免将来加扩展名时踩坑。 */
 const escExt = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -98,6 +107,7 @@ const imageGroup = IMAGE_EXTS.map(escExt).join('|');
 const videoGroup = VIDEO_EXTS.map(escExt).join('|');
 const mediaGroup = MEDIA_EXTS.map(escExt).join('|');
 const pdfGroup = PDF_EXTS.map(escExt).join('|');
+const mindGroup = MIND_EXTS.map(escExt).join('|');
 
 /** 路径结尾是受支持扩展名：`foo.md` / `FOO.MARKDOWN` 为真。 */
 const PATH_RE = new RegExp(`\\.(${extGroup})$`, 'i');
@@ -121,6 +131,7 @@ const IMAGE_RE = new RegExp(`\\.(${imageGroup})$`, 'i');
 const MEDIA_RE = new RegExp(`\\.(${mediaGroup})$`, 'i');
 const VIDEO_RE = new RegExp(`\\.(${videoGroup})$`, 'i');
 const PDF_RE = new RegExp(`\\.(${pdfGroup})$`, 'i');
+const MIND_RE = new RegExp(`\\.(${mindGroup})$`, 'i');
 
 /** 链接 href 指向本地音视频（可带 `#` 片段，写法与 isMarkdownHref 同口径）。 */
 const MEDIA_HREF_RE = new RegExp(`\\.(${mediaGroup})(\\#.*)?$`, 'i');
@@ -179,6 +190,11 @@ export function isPdf(path) {
   return PDF_RE.test(path);
 }
 
+/** 路径是否是一份脑图（XMind / FreeMind）；走独立查看器分支（mindview.js），不读文本、不进 markdown 管线。 */
+export function isMind(path) {
+  return MIND_RE.test(path);
+}
+
 /** href 是否指向本地音视频（正文链接点击后开媒体标签）。 */
 export function isMediaHref(href) {
   return MEDIA_HREF_RE.test(href);
@@ -186,11 +202,11 @@ export function isMediaHref(href) {
 
 /**
  * 当前标签是否属于「有可读文本」的一类：Markdown / 代码 / 内置页都是，
- * 图片、音视频与 PDF 都不是。搜索、大纲、设置项置灰这些守卫统一读它——
+ * 图片、音视频、PDF 与脑图都不是。搜索、大纲、设置项置灰这些守卫统一读它——
  * 每加一种非文本标签就只改这一处，不会漏掉散落各文件里的 `isImage` 判断。
  */
 export function isTextTab(path) {
-  return !isImage(path) && !isMedia(path) && !isPdf(path);
+  return !isImage(path) && !isMedia(path) && !isPdf(path) && !isMind(path);
 }
 
 /**
@@ -218,6 +234,20 @@ export function codeLang(path) {
  */
 export function isPlain(path) {
   return isCode(path) && codeLang(path) === 'plaintext';
+}
+
+/**
+ * 纯文本视图里按「文档正文」排版的扩展名：`txt`（成段文字）/ `rst`（Sphinx 文档源）/
+ * `mdx`（文档站的 Markdown + JSX）。它们**不显示行号**，且行高更松、边框内边距更大
+ * （render.js 给 .code-view 加 `is-prose`）；
+ * `log` 每行一条记录、行号可定位日志；`env` 是配置——两者保持紧凑带行号。
+ */
+export const PROSE_TEXT_EXTS = new Set(['txt', 'rst', 'mdx']);
+
+/** 纯文本视图是否按文档正文排版（无行号 + 更大的行高与内边距）。 */
+export function isProseText(path) {
+  const m = /\.([^./\\]+)$/.exec(String(path || ''));
+  return !!(m && PROSE_TEXT_EXTS.has(m[1].toLowerCase()));
 }
 
 /**

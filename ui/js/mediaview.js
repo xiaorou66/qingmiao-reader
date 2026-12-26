@@ -15,6 +15,10 @@ import { isVideo } from './filetypes.js';
 /** data URL 回落上限：超过这个体积不整份读入（协议通道失败时直接提示用专业播放器）。 */
 export const MEDIA_FALLBACK_MAX = 20 * 1024 * 1024;
 
+/** 超过该体积的视频才先显示「小播放窗 + Loading」，就绪后再露出真正播放器；
+ *  小视频秒开，不需要这层占位。 */
+export const VIDEO_LOADING_MIN = 20 * 1024 * 1024;
+
 /** 默认音量 30%：有些源文件本身很响，直接以系统音量 100% 播放会吓到人。
  *  独立媒体标签与正文内嵌媒体共用这份默认值；用户可随时在原生控制条上调。 */
 export const MEDIA_DEFAULT_VOLUME = 0.3;
@@ -97,10 +101,22 @@ function createView(box, path, stat) {
   const el = document.createElement(video ? 'video' : 'audio');
   el.className = 'mv-player ' + (video ? 'mv-video' : 'mv-audio');
   el.controls = true;
-  el.preload = 'metadata';
   el.volume = MEDIA_DEFAULT_VOLUME;
   if (video) el.playsInline = true;
   el.draggable = false;
+
+  // 大视频：先不露 <video>（否则是一个空的黑色播放器框），改挂小播放窗占位；
+  // 等首帧数据就绪（loadeddata / canplay）再整块换成真正的视频。
+  // preload 用 auto 保证首帧真的会来，metadata 在部分内核下不触发 loadeddata。
+  const big = !!(video && stat && stat.size >= VIDEO_LOADING_MIN);
+  el.preload = big ? 'auto' : 'metadata';
+  let placeholder = null;
+  if (big) {
+    el.hidden = true;
+    placeholder = document.createElement('div');
+    placeholder.className = 'mv-loading';
+    placeholder.innerHTML = '<div class="view-loading"><div class="view-spinner"></div><div>Loading...</div></div>';
+  }
 
   const info = document.createElement('div');
   info.className = 'mv-info';
@@ -120,9 +136,23 @@ function createView(box, path, stat) {
   errBox.hidden = true;
 
   stage.appendChild(el);
+  if (placeholder) stage.appendChild(placeholder);
   box.append(stage, info, errBox);
 
   const st = { dead: false, fallback: false };
+
+  /** 大视频首帧就绪：露出真正播放器并撤掉占位。小视频/音频不走这里。 */
+  function showPlayer() {
+    if (st.dead || !big) return;
+    el.hidden = false;
+    if (placeholder) placeholder.hidden = true;
+  }
+
+  function setSrc(url) {
+    el.src = url;
+    // 命中缓存时 readyState 可能已经够高、不再补发事件
+    if (big && el.readyState >= 2) showPlayer();
+  }
 
   function setInfo(extra) {
     metaEl.textContent = meta + (extra ? ` · ${extra}` : '');
@@ -157,7 +187,7 @@ function createView(box, path, stat) {
         return;
       }
       readMedia(path)
-        .then((url) => { if (!st.dead) el.src = url; })
+        .then((url) => { if (!st.dead) setSrc(url); })
         .catch((e) => {
           showError('无法播放该文件：' + (errText(e) || '请用专业播放器打开'));
         });
@@ -172,11 +202,16 @@ function createView(box, path, stat) {
     if (d) setInfo(`时长 ${d}`);
   });
 
+  if (big) {
+    el.addEventListener('loadeddata', showPlayer);
+    el.addEventListener('canplay', showPlayer);
+  }
+
   async function load() {
     try {
       const url = await mediaSrc(path);
       if (st.dead) return;
-      el.src = url;
+      setSrc(url);
     } catch (e) {
       // 协议登记本身失败（通道不可用 / 读取被拒）：同口径走回落
       if (st.dead) return;
@@ -188,7 +223,7 @@ function createView(box, path, stat) {
       try {
         const url = await readMedia(path);
         if (st.dead) return;
-        el.src = url;
+        setSrc(url);
       } catch (e2) {
         showError('无法播放该文件：' + (errText(e2) || errText(e) || '请用专业播放器打开'));
       }

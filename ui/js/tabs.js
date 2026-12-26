@@ -7,7 +7,8 @@ import { renderInto, renderCodeInto, captureDetails, applyDetails } from './rend
 import { renderImageView, destroyImageView } from './imageview.js';
 import { renderMediaView, destroyMediaView } from './mediaview.js';
 import { renderPdfView, destroyPdfView } from './pdfview.js';
-import { isImage, isMedia, isPdf, isCode, isTextTab, imageDirKey, mediaDirKey } from './filetypes.js';
+import { renderMindView, destroyMindView } from './mindview.js';
+import { isImage, isMedia, isPdf, isMind, isCode, isTextTab, imageDirKey, mediaDirKey } from './filetypes.js';
 import { updateNetBar } from './netguard.js';
 import { renderOutline, clearOutline, applyOutline } from './outline.js';
 import { HELP_PAGES, loadHelpDoc } from './help.js';
@@ -33,6 +34,8 @@ const IMAGE_MAX = 20 * 1024 * 1024;
 const MEDIA_MAX = 200 * 1024 * 1024;
 /** PDF 单独的上限，与后端 `MAX_PDF` 一致（50MB）。PDF 走 PDF.js 按需渲染，不套文本 3/8MB 门槛。 */
 const PDF_MAX = 50 * 1024 * 1024;
+/** 脑图单独的上限，与后端 `MAX_MIND` 一致（20MB）。不走文本 3/8MB 门槛。 */
+const MIND_MAX = 20 * 1024 * 1024;
 /** 同时打开的媒体标签上限。非活动媒体标签不保留播放器元素（切走即销毁），
  *  所以这**不是性能闸门**，只是防止误操作开一堆标签的兜底；真正占用解码器的只有当前标签。 */
 const MEDIA_TAB_MAX = 10;
@@ -51,6 +54,15 @@ async function rejectHugePdf(size) {
   await confirmDialog(
     `该 PDF 约 ${fmtSize(size)}，超出轻瞄的处理范围（50 MB）。`,
     { okText: '知道了', subText: '大文件请用专业 PDF 阅读器打开。' }
+  );
+  return false;
+}
+
+/** 脑图超出 20MB：只弹提示，不提供「仍要打开」。 */
+async function rejectHugeMind(size) {
+  await confirmDialog(
+    `该脑图约 ${fmtSize(size)}，超出轻瞄的处理范围（20 MB）。`,
+    { okText: '知道了', subText: '大文件请用 XMind、FreeMind 等专业脑图软件打开。' }
   );
   return false;
 }
@@ -81,7 +93,7 @@ async function rejectHugeFile(size) {
     `该文件约 ${fmtSize(size)}，超出轻瞄的处理范围（8 MB）。`,
     {
       okText: '知道了',
-      subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。',
+      subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。',
     }
   );
   return false;
@@ -441,6 +453,7 @@ export async function renderImageTab(tab) {
   // 留着 #scroller 会让查看器被滚动条挤掉一截，宽度也对不上。
   if (scroller) scroller.hidden = true;
   if (backTop) backTop.classList.remove('is-visible');
+  destroyMindView();
   if (doc) {
     doc.hidden = true;
     doc.innerHTML = '';
@@ -494,6 +507,7 @@ export async function renderMediaTab(tab) {
   if (!box) return false;
   destroyImageView();
   destroyPdfView();
+  destroyMindView();
   const iv = $('#imgview');
   if (iv) iv.hidden = true;
   if (scroller) scroller.hidden = true;
@@ -538,6 +552,7 @@ export async function renderPdfTab(tab) {
   if (!box) return false;
   destroyImageView();
   destroyMediaView();
+  destroyMindView();
   const iv = $('#imgview');
   if (iv) iv.hidden = true;
   if (scroller) scroller.hidden = true;
@@ -567,6 +582,53 @@ export async function renderPdfTab(tab) {
     },
     view: tab.pdfView || null,
     onView: (v) => { tab.pdfView = v; saveState(); },
+  });
+  if (!ok) return false;
+  applyOutline();
+  state.netCounts = null;
+  state.netDismissed = false;
+  updateNetBar();
+  box.hidden = false;
+  return true;
+}
+
+/**
+ * 脑图标签的渲染分支：把正文区换成脑图查看器。
+ *
+ * 与 renderPdfTab 同构：收起 #scroller / #doc / 其它查看器，显示 #mindview，
+ * 清掉大纲与网络计数（脑图没有远程资源统计）。视图状态（当前画布 + 缩放）记在标签上。
+ *
+ * @returns {Promise<boolean>} false 表示被后来的渲染顶掉
+ */
+export async function renderMindTab(tab) {
+  const doc = $('#doc');
+  const scroller = $('#scroller');
+  const box = $('#mindview');
+  const empty = $('#empty');
+  const backTop = $('#back-top');
+  if (!box) return false;
+  destroyImageView();
+  destroyMediaView();
+  destroyPdfView();
+  const iv = $('#imgview');
+  if (iv) iv.hidden = true;
+  if (scroller) scroller.hidden = true;
+  if (backTop) backTop.classList.remove('is-visible');
+  if (doc) {
+    doc.hidden = true;
+    doc.innerHTML = '';
+    doc.classList.remove('large-doc');
+    delete doc.dataset.ppc;
+    delete doc.dataset.ppcKey;
+    delete doc.dataset.chars;
+  }
+  if (empty) empty.hidden = true;
+  clearOutline();
+  const obox = $('#outline');
+  if (obox) obox.hidden = true;
+  const ok = await renderMindView(tab.path, tab.stat, {
+    view: tab.mindView || null,
+    onView: (v) => { tab.mindView = v; saveState(); },
   });
   if (!ok) return false;
   applyOutline();
@@ -607,10 +669,20 @@ export async function showTab(tab) {
     return;
   }
 
+  // 脑图标签：同样不碰 readText / markdown 渲染，交给脑图查看器分支
+  if (isMind(tab.path)) {
+    closeSearch();
+    if (!await renderMindTab(tab)) return;
+    // 脑图无阅读位置（查看器自己管滚动与缩放），不走 noteRendered / restoreFor
+    renderTabs();
+    return;
+  }
+
   // 图片标签：整条链路都不碰 readText / markdown 渲染，交给查看器分支
   if (isImage(tab.path)) {
     destroyMediaView();
     destroyPdfView();
+    destroyMindView();
     closeSearch();
     // 图片没有折叠块可存；但上一份文档的 DOM 还在，趁它没被清掉先存好
     if (samePath(getRenderedPath(), tab.path)) {
@@ -623,10 +695,11 @@ export async function showTab(tab) {
     return;
   }
 
-  // 切到文档标签：三个查看器都必须让位并释放（否则 resize 监听一直挂着、视频还会继续出声）
+  // 切到文档标签：四个查看器都必须让位并释放（否则 resize 监听一直挂着、视频还会继续出声）
   destroyImageView();
   destroyMediaView();
   destroyPdfView();
+  destroyMindView();
   const box = $('#imgview');
   if (box) box.hidden = true;
   const scroller = $('#scroller');
@@ -807,6 +880,12 @@ export async function activateTab(path, followRoot = true) {
         await rejectHugePdf(size);
         return;
       }
+    } else if (isMind(tab.path)) {
+      // 脑图只受 20MB 上限约束，同样不套文本门槛
+      if (size > MIND_MAX) {
+        await rejectHugeMind(size);
+        return;
+      }
     } else {
       if (size > HARD_MAX) {
         await rejectHugeFile(size);
@@ -922,8 +1001,9 @@ export async function openTab(rawPath, root = state.session.root) {
   const image = isImage(path);
   const media = isMedia(path);
   const pdf = isPdf(path);
-  // 图片走自己的门槛（20MB，与后端 MAX_IMAGE 一致）；媒体走 200MB；PDF 走 50MB；
-  // 文本门槛对这三类都没有意义。
+  const mind = isMind(path);
+  // 图片走自己的门槛（20MB，与后端 MAX_IMAGE 一致）；媒体走 200MB；PDF 走 50MB；脑图走 20MB；
+  // 文本门槛对这几类都没有意义。
   if (image) {
     if (stat.size > IMAGE_MAX) {
       await confirmDialog(
@@ -940,6 +1020,10 @@ export async function openTab(rawPath, root = state.session.root) {
     if (stat.size > PDF_MAX) {
       return rejectHugePdf(stat.size);
     }
+  } else if (mind) {
+    if (stat.size > MIND_MAX) {
+      return rejectHugeMind(stat.size);
+    }
   } else {
     if (stat.size > HARD_MAX) {
       return rejectHugeFile(stat.size);
@@ -949,9 +1033,9 @@ export async function openTab(rawPath, root = state.session.root) {
     }
   }
 
-  // 图片 / 音视频 / PDF 不读文本：readText 会把二进制解成乱码。stat 已经拿到，直接开标签。
+  // 图片 / 音视频 / PDF / 脑图不读文本：readText 会把二进制解成乱码。stat 已经拿到，直接开标签。
   let payload = null;
-  if (!image && !media && !pdf) {
+  if (!image && !media && !pdf && !mind) {
     try {
       payload = await readText(path);
       const note = encodingNote(payload.encoding);

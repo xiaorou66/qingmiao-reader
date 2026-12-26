@@ -50,6 +50,12 @@
   --accent: #2F6FED;
   --accent-soft: #E9F0FE;
   --accent-border: #C4D6FB;
+  /* 脑图预览专用配色（不复用通用 --border-strong / --accent-border，避免调通用令牌时被带着变） */
+  --mm-root-bg: #E9F0FE;      /* 脑图中心主题底色 */
+  --mm-root-border: #2F6FED;  /* 脑图中心主题边框 */
+  --mm-l1-border: #8FB2F5;    /* 脑图一级分支边框（比原通用 --accent-border 深一档） */
+  --mm-child-border: #BDC3CD; /* 脑图其它子节点边框 */
+  --mm-link: #2F6FED;         /* 脑图节点连线 */
   --code-bg: #F6F7F9;
   --code-inline-bg: #EEF0F3;
   --quote-bg: #FAFBFC;
@@ -95,6 +101,12 @@
   --accent: #6C9BFF;
   --accent-soft: #263042;
   --accent-border: #34455F;
+  /* 脑图预览专用配色（深色主题单独一套，不复用通用令牌） */
+  --mm-root-bg: #263042;
+  --mm-root-border: #6C9BFF;
+  --mm-l1-border: #4C6BB0;    /* 深色下比原通用 --accent-border 更醒目一档 */
+  --mm-child-border: #4E5662;
+  --mm-link: #6C9BFF;
   --code-bg: #23272D;
   --code-inline-bg: #2B3037;
   --quote-bg: #1F2329;
@@ -137,6 +149,12 @@
   --accent: #2F7A4F;
   --accent-soft: #D5E8DA;
   --accent-border: #B4D3BF;
+  /* 脑图预览专用配色（护眼绿主题单独一套，不复用通用令牌） */
+  --mm-root-bg: #D5E8DA;
+  --mm-root-border: #2F7A4F;
+  --mm-l1-border: #6FA485;    /* 护眼绿下比原通用 --accent-border 深一档 */
+  --mm-child-border: #9FB69D;
+  --mm-link: #2F7A4F;
   --code-bg: #DEEADD;
   --code-inline-bg: #D3E2D3;
   --quote-bg: #E5EEE3;
@@ -179,6 +197,12 @@
   --accent: #9A5B1E;
   --accent-soft: #F0DFC2;
   --accent-border: #DCC49A;
+  /* 脑图预览专用配色（暖纸主题单独一套，不复用通用令牌） */
+  --mm-root-bg: #F0DFC2;
+  --mm-root-border: #9A5B1E;
+  --mm-l1-border: #BF9357;    /* 暖纸下比原通用 --accent-border 深一档 */
+  --mm-child-border: #B8A583;
+  --mm-link: #9A5B1E;
   --code-bg: #EFE7D3;
   --code-inline-bg: #E6DBC2;
   --quote-bg: #F3EBD9;
@@ -1066,6 +1090,14 @@ input { font: inherit; color: inherit; }
   font-variant-numeric: tabular-nums;
   user-select: none;        /* 手动选中复制时不带行号 */
 }
+/* 文档正文类纯文本（txt / rst / mdx，render.js 给 .code-view 加 is-prose）：
+   ① 不显示行号：逐行折行结构不变，只隐掉每行 ::before 的计数器列，文字直接从行首排起；
+   ② 行高 2（默认 1.8）、边框内边距 20px 24px，接近正文阅读观感。
+   log / env 仍走代码视图的 1.8 行高 + 12px 14px 内边距并带行号。 */
+#doc .code-view.is-prose pre { padding: 20px 24px; }
+#doc .code-view.is-prose pre > code { padding-left: 0; line-height: 2; }
+#doc .code-view.is-prose pre.is-lined .code-line { min-height: 2em; }
+#doc .code-view.is-prose pre.is-lined .code-line::before { content: none; display: none; }
 #doc .code-view .code-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -1561,6 +1593,28 @@ body.is-dragover::after {
   container-type: inline-size;
 }
 .imgview[hidden] { display: none; }
+/* 图片 / 视频加载占位：转圈 + Loading...（与左树 .tree-loading 同一视觉语言，共用主题令牌）。
+   [hidden] 必须显式写：作者样式的 display:flex 会盖过浏览器默认的 [hidden] { display:none }。 */
+.view-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.view-loading[hidden] { display: none; }
+.view-spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: view-spin .8s linear infinite;
+}
+@keyframes view-spin { to { transform: rotate(360deg); } }
 /* 棋盘格衬底：png / webp 的透明区在纯色底上看不出边界，透明图等于「缺了一块」。
    格子颜色取自主题变量（见下方 --border 与 --surface 的混色），四套主题各自协调，不硬编码灰度。 */
 .iv-stage {
@@ -1605,6 +1659,7 @@ body.is-dragover::after {
   -webkit-user-drag: none;
   will-change: transform;      /* 缩放平移只改 transform，不触发重排 */
 }
+.iv-img[hidden] { display: none; }
 .iv-info {
   position: absolute;
   top: 12px;
@@ -1854,6 +1909,26 @@ body.is-dragover::after {
 }
 .mv-stage[hidden] { display: none; }
 .mv-player { outline: none; }
+.mv-player[hidden] { display: none; }
+/* 大视频占位：缩小成一个小播放窗（与真视频同圆角与黑底），中间是 Loading 转圈；
+   就绪后整个撤掉，<video> 按真实宽高比展开，不会先露出空播放器框。 */
+.mv-loading {
+  width: min(420px, 100%);
+  aspect-ratio: 16 / 9;
+  max-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  border-radius: 6px;
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
+}
+.mv-loading[hidden] { display: none; }
+.mv-loading .view-loading { color: rgba(255, 255, 255, .78); }
+.mv-loading .view-spinner {
+  border-color: rgba(255, 255, 255, .25);
+  border-top-color: #fff;
+}
 .mv-video {
   max-width: 100%;
   max-height: 100%;
@@ -2020,6 +2095,7 @@ body.is-dragover::after {
   white-space: pre-wrap;
   pointer-events: none;
 }
+.pv-status[hidden] { display: none; }
 /* PDF 工具条：沿用文档流底栏（不浮层，避免压住正文最后几行），但外形改为
    「贴顶通栏」——与顶部标签栏同一套语言：同底色(--surface)、同高度(--tabs-h)、
    --border-strong 分隔线，铺满正文区宽度、按钮居中；上下边线同色（上边线与正文区分开） */
@@ -2089,6 +2165,343 @@ body.is-dragover::after {
 .pv-pageno:focus,
 .pv-pct:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 
+/* ── 脑图查看器（mindview.js） ─────────────────────────────
+   与 #pdfview 同构：与 #scroller 并列占满正文区，工具条贴顶（与 PDF 工具条同一套语言），
+   中间 .mm-stage 里是自管的滚动 + 缩放画布。布局坐标全由 JS 算好后写入 left/top，
+   这里只管节点 / 连线 / 备注面板的外观，颜色一律走主题变量。 */
+.mindview {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.mindview[hidden] { display: none; }
+/* 工具条：与 .pv-bar 同样的「贴顶通栏」外形（同底色 / 同高度 / 上下分隔线） */
+.mm-bar {
+  position: static;
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: calc(var(--tabs-h) + 8px);
+  box-sizing: border-box;
+  margin: 0;
+  /* 左侧 13px = 标签标题文字左缘（.tab 的 border-left 1px + padding-left 12px），最左的布局按钮与标签文字对齐 */
+  padding: 4px 8px 4px 13px;
+  background: var(--surface);
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  z-index: 2;
+}
+.mm-bar[hidden] { display: none; }
+.mm-sheet {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 200px;
+  height: 24px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  outline: none;
+  cursor: pointer;
+}
+.mm-sheet[hidden] { display: none; }
+.mm-sheet:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* 按钮三态与 PDF / 图片工具条同款（.iv-bar 的规则不作用于这里，单独写一份） */
+.mm-bar button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  color: var(--text-2);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.mm-bar button:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+/* 选中态（适应窗口 / 实际大小 100%）：与图片 / PDF 工具条 .iv-bar button.is-on 同款三色。
+   .is-on 与 :hover 同特异性，写在 hover 之后；:active 写在 .is-on 之后，选中按钮按下仍反色反馈 */
+.mm-bar button.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.mm-bar button.is-on:hover { color: var(--text); }
+.mm-bar button:active,
+.mm-bar button.is-on:active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.mm-ico { width: 16px; height: 16px; display: block; }
+.mm-sep { flex: 0 0 auto; width: 1px; height: 16px; background: var(--border-strong); margin: 0 7px; }
+.mm-sep[hidden] { display: none; }
+.mm-pct {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 24px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  outline: none;
+}
+.mm-pct:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.mm-spacer { flex: 1 1 auto; }
+/* 工具条右端信息带「全图 N 个节点 · 体积」：--text-2（与工具条图标同色阶），--text-3 在 --surface 上对 12px 小字偏淡 */
+.mm-meta {
+  flex: 0 0 auto;
+  padding-right: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.mm-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.mm-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  cursor: grab;
+}
+.mm-scroll[hidden] { display: none; }
+.mm-scroll.is-panning { cursor: grabbing; }
+/* 工具条按钮 / 节点文字上不该显示抓手 */
+.mm-scroll:has(.mm-node:hover) { cursor: grab; }
+.mm-sizer { position: relative; }
+.mm-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.mm-links {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.mm-link {
+  fill: none;
+  stroke: var(--mm-link);
+  stroke-opacity: .42;
+  stroke-width: 1.6;
+}
+[data-theme="dark"] .mm-link { stroke-opacity: .55; }
+.mm-nodes { position: absolute; left: 0; top: 0; }
+.mm-node {
+  position: absolute;
+  box-sizing: border-box;
+  max-width: 260px;
+  width: max-content;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--mm-child-border);
+  border-radius: 6px;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  cursor: default;
+  user-select: text;
+}
+.mm-node.is-root {
+  padding: 8px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  background: var(--mm-root-bg);
+  border-color: var(--mm-root-border);
+  border-width: 3px;
+}
+.mm-node.is-l1 {
+  font-weight: 600;
+  border-width: 2px;
+  border-color: var(--mm-l1-border);
+}
+.mm-node.is-sel {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.mm-node.has-kids { padding-right: 18px; }
+/* 折叠 / 展开按钮：骑在节点右边缘上（一半在节点外），不占布局流 */
+.mm-toggle {
+  position: absolute;
+  right: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  color: var(--text-3);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  cursor: pointer;
+  z-index: 2;
+}
+.mm-toggle:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.mm-toggle-ico {
+  width: 11px;
+  height: 11px;
+  display: block;
+  transform: rotate(90deg);
+  transition: transform .12s ease;
+}
+.mm-node.is-collapsed .mm-toggle-ico { transform: rotate(0deg); }
+/* 左右平衡布局的左侧节点（.is-left）：整体镜像——文本右对齐、折叠按钮骑左缘、箭头翻转（展开朝下 / 折叠朝左） */
+.mm-node.is-left { text-align: right; }
+.mm-node.is-left.has-kids { padding-left: 18px; padding-right: 10px; }
+.mm-node.is-left .mm-toggle { right: auto; left: -10px; }
+.mm-node.is-left .mm-toggle-ico { transform: rotate(90deg) scaleX(-1); }
+.mm-node.is-left.is-collapsed .mm-toggle-ico { transform: scaleX(-1); }
+/* 左侧节点的标记已挪到文字前（DOM 顺序 · +N 文字），间距从「左」镜像到「右」 */
+.mm-node.is-left .mm-more { margin-left: 0; margin-right: 6px; }
+.mm-node.is-left .mm-dot { margin-left: 0; margin-right: 6px; }
+/* 折叠时显示被藏起来的直接子节点数，提示这里还有内容 */
+.mm-more {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+}
+/* 有备注的节点文字后一枚小圆点（不参与换行）；左右平衡的左侧节点镜像到文字前 */
+.mm-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+.mm-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 12%;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-2);
+  text-align: center;
+  white-space: pre-wrap;
+  background: var(--bg);
+}
+.mm-status[hidden] { display: none; }
+.mm-status.is-err { color: var(--text); }
+/* 备注面板：选中带备注的节点时浮在左下角 */
+.mm-note {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  max-width: min(380px, calc(100% - 24px));
+  max-height: min(50%, 280px);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
+  overflow: hidden;
+}
+.mm-note[hidden] { display: none; }
+.mm-note-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.mm-note-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mm-note-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-3);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.mm-note-close:hover { color: var(--text); background: var(--hover); }
+.mm-note-close .ico { width: 14px; height: 14px; display: block; }
+.mm-note-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 窄容器：工具条收紧，与 PDF 工具条的紧凑档同一思路 */
+@container (max-width: 560px) {
+  .mm-bar { gap: 4px; padding: 4px 6px 4px 13px; }
+  .mm-meta { display: none; }
+  .mm-sheet { max-width: 140px; }
+}
+
 /* ── 滚动条 ─────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
@@ -2100,6 +2513,8 @@ body.is-dragover::after {
    只改 background-color 不写 background 简写——简写会把全局的 background-clip: padding-box 重置回 border-box，滑块会变胖一圈。 */
 .pv-scroll::-webkit-scrollbar-thumb { background-color: var(--text-3); }
 .pv-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--text-2); }
+.mm-scroll::-webkit-scrollbar-thumb { background-color: var(--text-3); }
+.mm-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--text-2); }
 
 /* ── PDF 页面目录：复用右侧 #outline 面板盛放缩略图 ─────────────
    面板显隐由 PDF 工具条的目录按钮控制（默认收起）；缩略图宽由 JS 写入

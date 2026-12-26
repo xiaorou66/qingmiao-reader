@@ -331,6 +331,28 @@ eq(s.session.tabs[0].imgView, null, '图片视图路径与标签不一致：丢�
 eq(s.session.tabs[1].imgView, null, '图片视图未知模式：丢弃');
 eq(s.session.tabs[2].imgView, { path: 'C:/n/pics/c.png', scale: 2, tx: 0, ty: 0, mode: 'free', auto: false, natW: 0, natH: 0 }, '图片视图坏尺寸记 0，其余字段保留');
 
+// 脑图视图：只存当前 sheet + 缩放 + 是否适应窗口 + 布局（折叠状态不落盘）；读入逐项校验
+const MINDP = 'C:/n/CSS知识图谱-向右逻辑图.xmind';
+s = await load({ version: CONFIG_VERSION, session: { root: 'C:/n', tabs: [
+  { path: MINDP, title: 'CSS知识图谱-向右逻辑图.xmind', mindView: { sheet: 'sheet-1', scale: 1.25, fit: false } },
+] } });
+eq(s.session.tabs[0].mindView, { sheet: 'sheet-1', scale: 1.25, fit: false, layout: 'right' }, '脑图视图状态写入快照（旧状态缺布局补 right）');
+eq(snapshot().session.tabs[0].mindView, { sheet: 'sheet-1', scale: 1.25, fit: false, layout: 'right' }, '脑图视图状态随标签落盘');
+s = await load({ version: CONFIG_VERSION, session: { root: 'C:/n', tabs: [{ path: MINDP }] } });
+eq(s.session.tabs[0].mindView, null, '老存档没字段：脑图视图为空（按默认适应窗口打开）');
+s = await load({ version: CONFIG_VERSION, session: { root: 'C:/n', tabs: [
+  { path: MINDP, mindView: { sheet: 's1', scale: 99, fit: true, collapsed: ['n1', 'n2'], layout: 'weird' } },
+  { path: 'C:/n/b.xmind', mindView: { sheet: 's1', scale: 'abc' } },
+  { path: 'C:/n/c.xmind', mindView: 'broken' },
+  { path: 'C:/n/d.xmind', mindView: { sheet: 123, scale: 0.5 } },
+  { path: 'C:/n/e.xmind', mindView: { sheet: 's2', scale: 1.5, fit: false, layout: 'balanced' } },
+] } });
+eq(s.session.tabs[0].mindView, { sheet: 's1', scale: 4, fit: true, layout: 'right' }, '脑图视图越界夹到 400%、非法布局回落 right，折叠字段不落盘');
+eq(s.session.tabs[1].mindView, null, '脑图视图非法比例：整条丢弃');
+eq(s.session.tabs[2].mindView, null, '脑图视图不是对象：丢弃');
+eq(s.session.tabs[3].mindView, { sheet: '', scale: 0.5, fit: false, layout: 'right' }, '脑图 sheet 非字符串归空串，其余保留');
+eq(s.session.tabs[4].mindView, { sheet: 's2', scale: 1.5, fit: false, layout: 'balanced' }, '脑图布局 balanced 随标签落盘并保留');
+
 // 主题 id 白名单必须与 theme.js 的 THEMES 对齐——两边各写一份，漂移了就是「选了主题没反应」
 const themeSrc = fs.readFileSync(path.join(ROOT, 'ui/js/theme.js'), 'utf8');
 const themeIds = [...themeSrc.matchAll(/id:\s*'([a-z]+)'/g)].map((m) => m[1]);

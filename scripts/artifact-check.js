@@ -53,7 +53,7 @@ const PREUNINSTALL_HOOK_MARK = '!macro NSIS_HOOK_PREUNINSTALL';
  */
 const FILETYPE_ICONS = [
   'code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback',
-  'css', 'json', 'yaml', 'js', 'py', 'java', 'c', 'web', 'pdf',
+  'css', 'json', 'yaml', 'js', 'py', 'java', 'c', 'web', 'pdf', 'mindmap',
 ];
 
 /** 图标在安装目录里的路径（DefaultIcon 写成 `<路径>,0`）。 */
@@ -139,6 +139,10 @@ const CATEGORY_PROGIDS = [
   {
     id: 'QingMiaoReader.Pdf', desc: 'PDF 文档', icon: 'pdf',
     exts: ['pdf'],
+  },
+  {
+    id: 'QingMiaoReader.Mind', desc: '脑图（XMind / FreeMind）', icon: 'mindmap',
+    exts: ['xmind', 'mm'],
   },
 ];
 

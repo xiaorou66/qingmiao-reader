@@ -25,6 +25,8 @@ const MAX_RENDER = 2;
 const TEXT_IDLE_MS = 120;
 /** 容器左右留白合计（px），适配宽度时从容器宽里扣 */
 const PAD_X = 32;
+/** 加载态延迟出现（ms）：小 PDF 常在 150ms 内读完，立刻挂状态会闪一下文字；超过才露转圈 + 文案。 */
+export const PDF_LOADING_DELAY_MS = 150;
 /** 滚过该距离才显示返回顶部按钮（与 backtotop.js 的 SHOW_AT 一致） */
 const TOP_SHOW_AT = 80;
 /** 页面目录缩略图的目标宽度（px）：220px 侧栏内居中、两边留白 */
@@ -218,9 +220,16 @@ function createView(box, path, stat, opts = {}) {
   pagesEl.className = 'pv-pages';
   scroll.appendChild(pagesEl);
 
+  // 加载态：与图片 / 视频共用 .view-loading（转圈 + 文案），不再只有一行静字；
+  // 延迟 PDF_LOADING_DELAY_MS 才露出（小文件一帧读完不闪）；错误 / 就绪 / dispose 都清定时器
   const status = document.createElement('div');
-  status.className = 'pv-status';
-  status.textContent = '正在打开 PDF…';
+  status.className = 'pv-status view-loading';
+  status.innerHTML = '<div class="view-spinner"></div><div>正在打开 PDF…</div>';
+  status.hidden = true;
+  let statusTimer = setTimeout(() => {
+    statusTimer = 0;
+    if (!st.dead) status.hidden = false;
+  }, PDF_LOADING_DELAY_MS);
 
   const bar = document.createElement('div');
   bar.className = 'iv-bar pv-bar';
@@ -950,8 +959,10 @@ function createView(box, path, stat, opts = {}) {
   /* ── 错误态 ─────────────────────────────── */
 
   function showErr(msg) {
+    if (statusTimer) { clearTimeout(statusTimer); statusTimer = 0; }
     scroll.hidden = true;
     bar.hidden = true;
+    status.hidden = false;
     status.textContent = msg;
     status.classList.add('is-err');
   }
@@ -1060,6 +1071,7 @@ function createView(box, path, stat, opts = {}) {
     pctEl.addEventListener('blur', onPctBlur);
 
     bar.hidden = false;
+    if (statusTimer) { clearTimeout(statusTimer); statusTimer = 0; }
     status.remove();
     // 共用侧栏先清空收起：PDF 的页面目录默认收起，点工具条目录按钮才展开
     if (thumbBox) {
@@ -1084,6 +1096,7 @@ function createView(box, path, stat, opts = {}) {
     saveView();   // 离开标签前把缩放 / 位置回写（DOM 还在，capturePos 才能量到位置）
     st.dead = true;
     if (raf) cancelAnimationFrame(raf);
+    if (statusTimer) { clearTimeout(statusTimer); statusTimer = 0; }
     if (textTimer) { clearTimeout(textTimer); textTimer = 0; }
     st.textQueue.length = 0;
     st.textBusy = false;

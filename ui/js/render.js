@@ -12,7 +12,7 @@ import {
 } from './mdprep.js';
 import { log } from './log.js';
 import { state, isNetAllowed } from './state.js';
-import { codeLang } from './filetypes.js';
+import { codeLang, isProseText } from './filetypes.js';
 import { $, esc, icon, baseName, toast, safeDecode, confirmDialog, fmtSize } from './dom.js';
 
 // 脚注扩展：在模块顶层注册一次即可（ESM 模块只求值一次），语法为 [^1] / [^1]: 内容
@@ -506,14 +506,14 @@ export async function renderInto(el, docPath, text) {
         '<div class="block-note">' +
         '<div class="bn-title">这份文档无法完整展示</div>' +
         '<p>整篇是一个超大内容块（例如一张大表格或一个超长代码块），无法完整分块渲染。</p>' +
-        '<p class="bn-sub">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。</p>' +
+        '<p class="bn-sub">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。</p>' +
         '</div>';
       log.info('render', `大文档单块无法分块 HTML=${rawHtml.length} 单块=${giant.length} 已拒绝渲染`);
       await confirmDialog(
         '这份文档是单个超大内容块（整篇一张大表格或一个代码块），无法完整分块渲染。',
         {
           okText: '知道了',
-          subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。',
+          subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频；大文件请用 VS Code、Typora 等专业工具打开。',
         }
       );
       return { counts, headings: [], aborted: seq !== renderSeq, blocked: true };
@@ -713,6 +713,8 @@ export async function renderInto(el, docPath, text) {
 export function renderCodeInto(el, path, text) {
   const seq = ++renderSeq;
   const lang = codeLang(path) || 'plaintext';
+  // 文档正文类纯文本（txt / rst / mdx）不显示行号、行高与内边距更松；log / env 保持紧凑带行号
+  const prose = isProseText(path);
   // 代码视图不参与 markdown 的分块与密度估算：整篇只有一个 <pre>，
   // 留着上一份文档的 large-doc 与估算值会让占位高度和滚动条算错。
   el.classList.remove('large-doc');
@@ -722,8 +724,11 @@ export function renderCodeInto(el, path, text) {
   el.innerHTML = '';
 
   const view = document.createElement('div');
-  // 纯文本视图额外带 is-plain：字体跟随正文字体选择（CSS 见 #doc .code-view.is-plain code）
-  view.className = 'code-view' + (lang === 'plaintext' ? ' is-plain' : '');
+  // 纯文本视图额外带 is-plain：字体跟随正文字体选择（CSS 见 #doc .code-view.is-plain code）；
+  // 文档正文类（txt / rst / mdx）再加 is-prose：无行号 + 行高 2 / 内边距 20×24
+  view.className = 'code-view'
+    + (lang === 'plaintext' ? ' is-plain' : '')
+    + (prose ? ' is-prose' : '');
   const pre = document.createElement('pre');
   const code = document.createElement('code');
   code.className = 'language-' + lang;
@@ -739,6 +744,8 @@ export function renderCodeInto(el, path, text) {
     // 十万行级：逐行建 DOM 会拖慢布局，退回整篇一个代码块 + 独立行号列（不换行，横向滚动）
     code.textContent = src;
     highlightAll(view, { left: HL_BUDGET }, HL_CODE_MAX);
+    // 超长行退路是整篇 .code-gutter 列；文档正文类同样不要行号
+    if (prose) view.querySelectorAll('.code-gutter').forEach((g) => g.remove());
     return { counts: null, headings: [], aborted: seq !== renderSeq };
   }
 
@@ -766,7 +773,8 @@ export function renderCodeInto(el, path, text) {
   code.classList.add('hljs');
   // 行号列宽按总行数的位数写死，保证所有行的行号列等宽、右对齐后不跳动
   pre.classList.add('is-lined');
-  pre.style.setProperty('--ln-w', `${String(lines.length).length}ch`);
+  // 文档正文类保留 is-lined 的逐行折行结构，由 .is-prose 的 CSS 关掉每行 ::before 的行号列
+  if (!prose) pre.style.setProperty('--ln-w', `${String(lines.length).length}ch`);
   wrapWithCopyBtn(pre, src);
   return { counts: null, headings: [], aborted: seq !== renderSeq };
 }

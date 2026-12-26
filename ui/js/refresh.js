@@ -8,9 +8,9 @@ import { fileStat, readText, errText, errKind, encodingNote } from './ipc.js';
 import { captureDetails } from './render.js';
 import { closeSearch } from './search.js';
 import { captureAnchor, applyAnchor } from './position.js';
-import { adoptRenamedTab, findTab, renderDoc, renderImageTab, renderMediaTab, renderPdfTab } from './tabs.js';
+import { adoptRenamedTab, findTab, renderDoc, renderImageTab, renderMediaTab, renderPdfTab, renderMindTab } from './tabs.js';
 import { loadHelpDoc } from './help.js';
-import { isImage, isMedia, isPdf } from './filetypes.js';
+import { isImage, isMedia, isPdf, isMind } from './filetypes.js';
 import { isMediaPlaying } from './mediaview.js';
 import { $, showErrBar, hideErrBar, toast } from './dom.js';
 import { swallow } from './log.js';
@@ -159,6 +159,18 @@ async function doRefresh(force, manual) {
     hideErrBar();
     closeSearch();
     if (!await renderPdfTab(tab)) return false;
+    notify();
+    if (manual) toast('已刷新', 'ok');
+    return true;
+  }
+
+  // 脑图标签：同样只更新 stat 后重挂查看器（后端重新解包解析，不走 readText）。
+  if (isMind(tab.path)) {
+    tab.stat = { size: stat.size, mtime: stat.mtime };
+    tab.missing = false;
+    hideErrBar();
+    closeSearch();
+    if (!await renderMindTab(tab)) return false;
     notify();
     if (manual) toast('已刷新', 'ok');
     return true;

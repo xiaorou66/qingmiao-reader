@@ -45,7 +45,7 @@ export async function initDragDrop(h) {
     try {
       await fileStat(p);
       if (isOffice(p)) await officeDialog(p);
-      else toast('不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频', 'warn');
+      else toast('不支持该文件类型；轻瞄专注查看 Markdown、PDF、脑图、代码、图片与音视频', 'warn');
     } catch (e) {
       if (errKind(e) === 'not_a_file') {
         await h.onFolder(p);

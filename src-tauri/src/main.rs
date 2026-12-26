@@ -83,6 +83,7 @@ fn now_ms() -> u64 {
 }
 
 mod logger;
+mod mindmap;
 mod redact;
 
 /// 绝对化但不解析符号链接，且**不产生 `\\?\` 前缀**（std::path::absolute 的行为）。
@@ -211,21 +212,23 @@ fn is_code(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 启动参数能否直接打开：目录、Markdown 文档、代码 / 配置 / 纯文本、图片、本地音视频、PDF。
+/// 启动参数能否直接打开：目录、Markdown 文档、代码 / 配置 / 纯文本、图片、本地音视频、PDF、XMind 脑图。
 ///
-/// 图片复用 `mime_of` 判定、音视频复用 `media_mime_of` 判定、PDF 复用 `pdf_mime_of` 判定，
-/// 而不是另列一张表——这几张表分别是图片 / 媒体 / PDF 类型的唯一事实源（`image_src` /
-/// `read_image`、`media_src` / `read_media`、`read_pdf` 都按它们准入），另列一份必然与它们分叉，
+/// 图片复用 `mime_of` 判定、音视频复用 `media_mime_of` 判定、PDF 复用 `pdf_mime_of` 判定、
+/// 脑图复用 `mindmap_mime_of` 判定，而不是另列一张表——这几张表分别是图片 / 媒体 / PDF / 脑图
+/// 类型的唯一事实源（`image_src` / `read_image`、`media_src` / `read_media`、`read_pdf`、
+/// `read_mindmap` 都按它们准入），另列一份必然与它们分叉，
 /// 分叉的表现是「命令行能打开、点开却报不支持」。
 ///
-/// 注意这只影响**命令行 / 第二实例转发**。系统双击图片 / 音视频 / PDF 仍走系统默认程序：
-/// 文件关联（tauri.conf.json）没有登记这些扩展名，它们不该被本应用抢走。
+/// 注意这只影响**命令行 / 第二实例转发**。系统双击图片 / 音视频 / PDF / 脑图仍走系统默认程序：
+/// 文件关联（tauri.conf.json 与安装钩子）按类别登记的是「打开方式」候选，不会被本应用抢走。
 fn is_openable_arg(path: &Path) -> bool {
     is_md(path)
         || is_code(path)
         || mime_of(path).is_some()
         || media_mime_of(path).is_some()
         || pdf_mime_of(path).is_some()
+        || mindmap_mime_of(path).is_some()
 }
 
 /// 递归扫描。返回 true 表示应停止（达到上限，或被新一次扫描取代）。
@@ -979,6 +982,72 @@ fn read_pdf_blocking(req: PathReq) -> Result<tauri::ipc::Response, CmdError> {
     let bytes = read_bytes(&path, "pdf", "read_pdf")?;
     logger::debug("pdf", format!("read_pdf path={} size={}", path.display(), meta.len()));
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+// ── 2.3d read_mindmap ──────────────────────────────────────
+//
+// 脑图不走「后端只读字节、前端解析」的 PDF 模式：ZIP 解包与 XML / JSON 解析都有安全边界
+// （解压体积、节点数、树深），放在 Rust 侧由 mindmap.rs 统一限流，前端只拿归一化 JSON 树。
+// 返回值是普通 JSON（几十 KB ~ 几 MB），不是二进制字节。
+
+/// 单个脑图文件上限 20MB（正常 `.xmind` / `.mm` 远到不了这个量级；与图片的 20MB 对齐，
+/// 脑图会被整棵解析进内存，不套文本 50MB）
+const MAX_MIND: u64 = 20 * 1024 * 1024;
+
+/// 脑图扩展名白名单；仅供 `read_mindmap` 准入与启动参数判定复用。
+/// 支持 `.xmind`（XMind Zen / 8，ZIP）与 `.mm`（FreeMind / Freeplane，纯 XML）；
+/// `.opml` 是后续候选，`.mmap` / `.emmx` 等私有格式不碰。实际格式由 `mindmap::parse` 按内容嗅探。
+fn mindmap_mime_of(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "xmind" => Some("application/x-xmind"),
+        "mm" => Some("application/x-freemind"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+async fn read_mindmap(req: PathReq) -> Result<mindmap::MindDoc, CmdError> {
+    blocking(move || read_mindmap_blocking(req)).await
+}
+
+fn read_mindmap_blocking(req: PathReq) -> Result<mindmap::MindDoc, CmdError> {
+    let path = abs_path(&req.path)?;
+    let t0 = std::time::Instant::now();
+    let (meta, _) = admit_typed(
+        &path,
+        "mind",
+        "read_mindmap",
+        MAX_MIND,
+        "20MB",
+        "脑图文件",
+        "unsupported_mindmap",
+        "脑图",
+        mindmap_mime_of,
+    )?;
+    let bytes = read_bytes(&path, "mind", "read_mindmap")?;
+    // .mm 这类没有 sheet 概念的格式用文件名当单画布标题（XMind 不消费这个参数）
+    let name_hint = path.file_stem().and_then(|s| s.to_str()).map(str::to_string);
+    let doc = mindmap::parse(&bytes, name_hint.as_deref()).map_err(|e| {
+        logger::error(
+            "mind",
+            format!("read_mindmap 解析失败 path={} kind={} 原因={}", path.display(), e.kind, e.message),
+        );
+        e
+    })?;
+    let sheets = doc.sheets.len();
+    let nodes = doc.sheets.iter().map(|s| mindmap::count_nodes(&s.root)).sum::<usize>();
+    logger::debug(
+        "mind",
+        format!(
+            "read_mindmap path={} size={} sheets={} nodes={} 耗时={}ms",
+            path.display(),
+            meta.len(),
+            sheets,
+            nodes,
+            t0.elapsed().as_millis()
+        ),
+    );
+    Ok(doc)
 }
 
 // ── 2.4 file_stat ───────────────────────────────────────────
@@ -1825,6 +1894,7 @@ fn main() {
             read_image,
             image_src,
             read_pdf,
+            read_mindmap,
             media_src,
             read_media,
             file_stat,

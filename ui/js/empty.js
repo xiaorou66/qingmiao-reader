@@ -7,6 +7,7 @@ import { updateNetBar } from './netguard.js';
 import { destroyImageView } from './imageview.js';
 import { destroyMediaView } from './mediaview.js';
 import { destroyPdfView } from './pdfview.js';
+import { destroyMindView } from './mindview.js';
 
 export function showEmpty() {
   const doc = $('#doc');
@@ -26,6 +27,7 @@ export function showEmpty() {
   destroyImageView();
   destroyMediaView();
   destroyPdfView();
+  destroyMindView();
   const scroller = $('#scroller');
   if (scroller) scroller.hidden = false;
   if (empty) empty.hidden = false;
@@ -62,7 +64,7 @@ export function renderEmpty() {
     `<div class="empty-title">轻瞄阅读器</div>` +
     `<div class="empty-sub">轻瞄一眼，只看不写...</div>` +
     `<button class="btn-primary" data-act="open-file">打开文件</button>` +
-    `<div class="empty-hint">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、代码、图片与音视频<br>支持查看 md / pdf / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件</div>`;
+    `<div class="empty-hint">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频<br>支持查看 md / pdf / py / js / json / html / txt / png / jpg / webp / svg / mp4 / mp3 / xmind / mm 等格式文件</div>`;
 
   if (state.recent.length) {
     html +=

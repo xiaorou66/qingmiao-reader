@@ -168,6 +168,11 @@ const PY_LINES = PY.split('\n').length;
 const JSON_TEXT = '{\n  "name": "轻瞄",\n  "tags": ["a", "b"]\n}\n';
 const SH_TEXT = '#!/usr/bin/env bash\necho "hello"\n';
 const TXT_TEXT = '纯文本第一行\r\n第二行\n';
+// 日志文件：仍显示行号（行号用来定位日志），与 txt 去掉行号形成对照
+const LOG_TEXT = '2026-12-26 09:00:01 INFO start\n2026-12-26 09:00:02 WARN slow\n';
+// 文档正文类纯文本：rst（Sphinx 文档源）/ mdx（文档站的 Markdown + JSX），与 txt 同排版
+const RST_TEXT = '标题\n====\n\n正文一则\n';
+const MDX_TEXT = 'import X from "./x"\n\n# 标题\n\n<X />\n';
 // 正文里的本地音视频链接：点击后应开媒体标签（此前被「已拦截链接」拦掉）
 const MD_LINK = '# 链接视频\n\n[本地视频](clip.mp4)\n';
 // 正文内嵌媒体：一个 >20MB、一个 ≤20MB，用来验回落上限与媒体标签同口径
@@ -185,6 +190,9 @@ const FILES = {
   [`${E2E_ROOT}\\config.json`]: JSON_TEXT,
   [`${E2E_ROOT}\\scripts\\build.sh`]: SH_TEXT,
   [`${E2E_ROOT}\\notes.txt`]: TXT_TEXT,
+  [`${E2E_ROOT}\\app.log`]: LOG_TEXT,
+  [`${E2E_ROOT}\\guide.rst`]: RST_TEXT,
+  [`${E2E_ROOT}\\page.mdx`]: MDX_TEXT,
   [`${E2E_ROOT}\\huge.py`]: PY_BIG,
   [`${E2E_ROOT}\\linked.md`]: MD_LINK,
   [`${E2E_ROOT}\\inline-media.md`]: MD_MEDIA,
@@ -302,6 +310,42 @@ const PDF_BUF = makePdf(PDF_TEXT, [PDF_TEXT2]);
 const PDF_FIXTURE = { path: `${E2E_ROOT}\\pdf\\sample.pdf`, size: PDF_BUF.length, mtime: 1765000000000 };
 const PDF_BUF2 = makePdf('Second PDF document');
 const PDF_FIXTURE2 = { path: `${E2E_ROOT}\\pdf\\other.pdf`, size: PDF_BUF2.length, mtime: 1765000001000 };
+
+/* ── 脑图夹具：mock 直接返回后端归一化树（ZIP / JSON / XML 解析由 Rust 单测覆盖）──
+   不进 SCAN（目录树计数有精确断言），只给 mock 的 file_stat / read_mindmap 命中。 */
+const MIND_DOC = {
+  sheets: [
+    {
+      id: 'sheet-css', title: 'CSS 知识图谱',
+      root: {
+        title: 'CSS', children: [
+          { title: '选择器', note: '基础选择器：类、ID、属性', children: [
+            { title: '类选择器', children: [] },
+            { title: '属性选择器', children: [] },
+          ] },
+          { title: '盒模型', note: '盒模型含内容、内边距、边框与外边距', children: [
+            { title: 'margin', children: [] },
+            { title: 'padding', children: [] },
+            { title: 'border', children: [] },
+          ] },
+        ],
+      },
+    },
+    { id: 'sheet-2', title: '第二张画布', root: { title: '第二张画布根', children: [{ title: '子节点', children: [] }] } },
+  ],
+};
+const MIND_DOC2 = {
+  sheets: [{ id: 'only', title: '单画布', root: { title: '另一份脑图', children: [{ title: '唯一子节点', children: [] }] } }],
+};
+/* .mm（FreeMind）单画布树：后端解析后 sheet 标题取文件名（mock 直接返回结果） */
+const MIND_DOC_MM = {
+  sheets: [{ id: 'sheet-1', title: 'JS基础', root: { title: 'JavaScript基础', children: [{ title: 'JavaScript发展历程', children: [{ title: 'ECMAScript 实现', children: [] }] }] } }],
+};
+const MIND_MM = { path: `${E2E_ROOT}\\mind\\JS基础.mm`, size: 1600, mtime: 1765000002500 };
+const MIND_FIXTURE = { path: `${E2E_ROOT}\\mind\\css.xmind`, size: 2400, mtime: 1765000002000 };
+const MIND_FIXTURE2 = { path: `${E2E_ROOT}\\mind\\other.xmind`, size: 900, mtime: 1765000003000 };
+const MIND_BROKEN = { path: `${E2E_ROOT}\\mind\\broken.xmind`, size: 800, mtime: 1765000004000 };
+const MIND_HUGE = { path: `${E2E_ROOT}\\mind\\huge.xmind`, size: 21 * 1024 * 1024, mtime: 1765000005000 };
 
 /* ── 静态服务：ui/ 目录 ─────────────────────────────────── */
 
@@ -448,6 +492,15 @@ function mockScript() {
     { ...PDF_FIXTURE2, b64: PDF_BUF2.toString('base64') },
   ])};
   const pdfHit = (p) => PDF_FILES.find((f) => KEY(f.path) === KEY(p));
+  const MIND_FILES = ${JSON.stringify([
+    { ...MIND_FIXTURE, doc: MIND_DOC },
+    { ...MIND_FIXTURE2, doc: MIND_DOC2 },
+    { ...MIND_MM, doc: MIND_DOC_MM },
+    { ...MIND_BROKEN, kind: 'mind_encrypted', message: '该脑图已加密，暂不支持读取' },
+    { ...MIND_HUGE },
+  ])};
+  const mindHit = (p) => MIND_FILES.find((f) => KEY(f.path) === KEY(p));
+  window.__E2E_MIND_FIXTURES__ = ${JSON.stringify({ css: MIND_FIXTURE.path, other: MIND_FIXTURE2.path, mm: MIND_MM.path, broken: MIND_BROKEN.path, huge: MIND_HUGE.path })};
   // 每次调用新建一份字节：真后端每次返回新的 Vec<u8>，若复用同一个 ArrayBuffer，
   // IPC 序列化/转移后第二次读到的是已 detach 的空数组（切回缓存外的文档会被误判坏 PDF）。
   const pdfBytes = (f) => Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0));
@@ -583,7 +636,23 @@ function mockScript() {
         const p = args && args.req && args.req.path;
         const phit = pdfHit(p);
         if (!phit) fail('not_found', '模拟：没有这个 PDF ' + p);
+        // 加载态测试：可让这一轮读取慢下来，好在中途断言 PDF 查看器确实在显示转圈
+        if (window.__E2E_PDF_DELAY_MS__) {
+          await new Promise((r) => setTimeout(r, window.__E2E_PDF_DELAY_MS__));
+        }
         return pdfBytes(phit);
+      }
+      case 'read_mindmap': {
+        const p = args && args.req && args.req.path;
+        const mf = mindHit(p);
+        if (!mf) fail('not_found', '模拟：没有这个脑图 ' + p);
+        if (mf.kind) fail(mf.kind, mf.message);
+        // 加载态测试：可让这一轮解析慢下来，好在中途断言脑图查看器确实在显示转圈
+        if (window.__E2E_MIND_DELAY_MS__) {
+          await new Promise((r) => setTimeout(r, window.__E2E_MIND_DELAY_MS__));
+        }
+        // 每次返回新对象：真后端每次反序列化都是新拷贝，缓存校验/原地改动不能串到下一次
+        return JSON.parse(JSON.stringify(mf.doc));
       }
       case 'read_media': {
         window.__E2E_MEDIA_FALLBACK_CALLS__ = (window.__E2E_MEDIA_FALLBACK_CALLS__ || 0) + 1;
@@ -606,6 +675,8 @@ function mockScript() {
         if (mhit) return { size: mhit.size, mtime: mhit.mtime };
         const phit = pdfHit(p);
         if (phit) return { size: phit.size, mtime: phit.mtime };
+        const mndF = mindHit(p);
+        if (mndF) return { size: mndF.size, mtime: mndF.mtime };
         // 必须像真后端一样报错：真后端取不到元数据会返回 not_found，
         // 而「返回 size=0 的成功」会让前端以为文件变成了空文件，永远走不到改名认领那条路。
         fail('not_found', '模拟：没有这个文件 ' + p);
@@ -771,8 +842,8 @@ async function main() {
         sub: '轻瞄一眼，只看不写...',
         blocks: 1,
         lines: [
-          '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、代码、图片与音视频',
-          '支持查看 md / pdf / py / js / json / yaml / html / txt / png / jpg / gif / webp / svg / mp4 / mp3 / wav 等格式文件',
+          '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频',
+          '支持查看 md / pdf / py / js / json / html / txt / png / jpg / webp / svg / mp4 / mp3 / xmind / mm 等格式文件',
         ],
         hasSkill: false,
         fontSize: '14px',
@@ -3352,7 +3423,7 @@ async function main() {
     eq(sp.plain.rows.line, true, '纯文本标签下行高行压暗');
     eq(sp.plain.rows.font, false, '纯文本标签下字体行不压暗');
     eq(sp.plain.netRow, true, '纯文本标签下网络策略行压暗');
-    ok(sp.plain.lineWhy.includes('纯文本视图行高固定为 1.8'), `纯文本行高悬停说明写清固定 1.8（${sp.plain.lineWhy}）`);
+    ok(sp.plain.lineWhy.includes('纯文本视图行高固定'), `纯文本行高悬停说明写清行高固定（${sp.plain.lineWhy}）`);
     ok(sp.plain.why.includes('纯文本视图不受此项影响'), '纯文本网络策略悬停说明用纯文本文案');
     eq(sp.plainLineNetUnchanged, true, '纯文本标签下点置灰项不写盘改偏好');
     // 图片标签：四项全置灰
@@ -3376,7 +3447,7 @@ async function main() {
     eq(sp.md.rows.font, false, '切回 md 后字体行不压暗');
     eq(sp.md.netRow, false, '切回 md 后网络策略行不压暗');
 
-    console.log('\n[纯文本视图：字体可调 / 行高固定 1.8]');
+    console.log('\n[纯文本视图：字体可调 / 行高固定]');
     const pf = await evaluate(`(async () => {
       const T = await import('./js/tabs.js');
       const S = await import('./js/state.js');
@@ -3434,19 +3505,74 @@ async function main() {
     eq(pf.before.isPlain, true, 'txt 的代码视图带 is-plain 类');
     ok(pf.before.lang.includes('language-plaintext'), `txt 仍是 language-plaintext（${pf.before.lang}）`);
     ok(!pf.before.font.includes('Cascadia') && !pf.before.font.includes('Consolas'), `纯文本默认使用正文字体而非等宽（${pf.before.font}）`);
-    eq(pf.before.lhRatio, 1.8, '纯文本视图行高固定 1.8');
+    eq(pf.before.lhRatio, 2, '文档正文类纯文本（txt）行高固定 2');
     eq(pf.before.fontDisabled, false, 'txt 标签下字体触发器可用');
     eq(pf.menuOpen, true, 'txt 标签下字体下拉能展开');
     eq(pf.pending.docFont, 'msyh', '只选中未应用时 docFont 不变');
     eq(pf.pending.applyDisabled, false, '选中后「应用字体」可点');
     eq(pf.after.docFont, 'simsun', '点「应用字体」后 docFont 写为 simsun');
     ok(pf.after.font.includes('SimSun'), `纯文本代码区实际用上宋体（${pf.after.font}）`);
-    eq(pf.after.lhRatio, 1.8, '换字体后纯文本行高仍固定 1.8');
+    eq(pf.after.lhRatio, 2, '换字体后纯文本行高仍固定 2');
     ok(pf.after.varFont.includes('SimSun'), '--doc-font-family 同步为宋体');
     eq(pf.pyInfo.isPlain, false, 'py 的代码视图不带 is-plain');
     ok(pf.pyInfo.font.includes('Cascadia') || pf.pyInfo.font.includes('Consolas'), `py 代码区仍为等宽字体（${pf.pyInfo.font}）`);
     eq(pf.pyInfo.fontDisabled, true, 'py 标签下字体触发器仍置灰');
     eq(pf.restored, 'msyh', '测试结束后已还原默认字体');
+
+    // 文档正文类纯文本（txt / rst / mdx）不显示行号、行高 2、内边距 20×24；
+    // log 保留行号（定位日志）与紧凑排版（行高 1.8、内边距 12×14），两者都保留逐行折行结构
+    const lnUi = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const snap = () => {
+        const view = document.querySelector('#doc .code-view');
+        const pre = view && view.querySelector('pre');
+        const lines = pre ? [...pre.querySelectorAll(':scope > code > .code-line')] : [];
+        const first = lines[0] || null;
+        const before = first ? getComputedStyle(first, '::before') : null;
+        const code = pre ? pre.querySelector(':scope > code') : null;
+        const cs = code ? getComputedStyle(code) : null;
+        const ps = pre ? getComputedStyle(pre) : null;
+        return {
+          isPlain: !!(view && view.classList.contains('is-plain')),
+          isProse: !!(view && view.classList.contains('is-prose')),
+          lined: !!(pre && pre.classList.contains('is-lined')),
+          gutter: !!(pre && pre.querySelector(':scope > .code-gutter')),
+          lines: lines.length,
+          lineDisplay: before ? before.display : '',
+          lineContent: before ? before.content : '',
+          lhRatio: cs ? +(parseFloat(cs.lineHeight) / parseFloat(cs.fontSize)).toFixed(2) : 0,
+          padTop: ps ? ps.paddingTop : '',
+          padLeft: ps ? ps.paddingLeft : '',
+          text: pre ? pre.textContent : '',
+        };
+      };
+      const out = {};
+      for (const [k, f] of [['txt', 'notes.txt'], ['rst', 'guide.rst'], ['mdx', 'page.mdx'], ['log', 'app.log']]) {
+        await T.openTab(${JSON.stringify(E2E_ROOT)} + '/' + f);
+        await new Promise((r) => setTimeout(r, 220));
+        out[k] = snap();
+      }
+      return out;
+    })()`);
+    for (const k of ['txt', 'rst', 'mdx']) {
+      ok(lnUi[k].isPlain && lnUi[k].isProse && lnUi[k].lined && !lnUi[k].gutter && lnUi[k].lines > 0,
+        `${k} 走文档正文类排版（is-prose + 逐行折行，无整篇行号列）`);
+      eq(lnUi[k].lineDisplay, 'none', `${k} 每行 ::before 行号被隐藏（computed display:none）`);
+      eq(lnUi[k].lineContent, 'none', `${k} 行号 ::before 无内容`);
+      eq(lnUi[k].lhRatio, 2, `${k} 行高为 2`);
+      eq(lnUi[k].padTop, '20px', `${k} 上内边距 20px`);
+      eq(lnUi[k].padLeft, '24px', `${k} 左内边距 24px`);
+    }
+    ok(lnUi.txt.text.includes('纯文本第一行') && lnUi.txt.text.includes('第二行'), 'txt 正文完整保留');
+    ok(lnUi.rst.text.includes('正文一则'), 'rst 正文完整保留');
+    ok(lnUi.mdx.text.includes('<X />'), 'mdx 正文完整保留（JSX 原样直出）');
+    ok(lnUi.log.isPlain && !lnUi.log.isProse && lnUi.log.lined && !lnUi.log.gutter && lnUi.log.lines === 3,
+      'log 仍是带行号的紧凑逐行结构（不带 is-prose）');
+    eq(lnUi.log.lhRatio, 1.8, 'log 行高保持 1.8');
+    eq(lnUi.log.padTop, '12px', 'log 上内边距保持 12px');
+    eq(lnUi.log.padLeft, '14px', 'log 左内边距保持 14px');
+    ok(lnUi.log.lineDisplay !== 'none' && lnUi.log.lineContent.includes('counter'),
+      `log 行号 ::before 仍生效（${lnUi.log.lineDisplay} / ${lnUi.log.lineContent}）`);
 
     // 全目录查找：第 4 步起把代码 / 配置 / 纯文本纳入范围（图片仍不搜）
     const fsearch = await evaluate(`(async () => {
@@ -5097,14 +5223,14 @@ async function main() {
         multiple: o.multiple,
       };
     })()`);
-    eq(dlg.groups.length, 6, '文件对话框带 6 组过滤器（合并组 + 五类细分）');
+    eq(dlg.groups.length, 7, '文件对话框带 7 组过滤器（合并组 + 六类细分）');
     eq(dlg.directory, false, '文件对话框不是目录选择模式');
     eq(dlg.multiple, false, '文件对话框单选');
     const first = dlg.groups[0];
     ok(!!first, '存在第一组过滤器');
     eq([...first.exts].sort().join(','), [...dlg.openable].sort().join(','),
       '第一组覆盖全部可打开扩展名（默认选中它 = 一打开就全看得见）');
-    ['md', 'markdown', 'png', 'svg', 'py', 'json', 'txt', 'ps1', 'mp4', 'mp3', 'pdf'].forEach((e) => {
+    ['md', 'markdown', 'png', 'svg', 'py', 'json', 'txt', 'ps1', 'mp4', 'mp3', 'pdf', 'xmind', 'mm'].forEach((e) => {
       ok(first.exts.includes(e), `第一组含 .${e}`);
     });
     eq([...dlg.groups[1].exts].sort().join(','), ['markdown', 'md'].sort().join(','), '第二组是 Markdown 文档');
@@ -5112,6 +5238,8 @@ async function main() {
     ok(dlg.groups[3].exts.includes('png') && dlg.groups[3].exts.includes('svg'), '第四组是图片');
     ok(dlg.groups[4].exts.includes('mp4') && dlg.groups[4].exts.includes('mp3') && dlg.groups[4].exts.includes('flac'), '第五组是音视频');
     eq(dlg.groups[5].exts.join(','), 'pdf', '第六组是 PDF 文档');
+    eq(dlg.groups[6].name, '脑图（XMind / FreeMind）', '第七组是脑图（XMind / FreeMind）');
+    eq(dlg.groups[6].exts.join(','), 'xmind,mm', '第七组含 xmind 与 mm 扩展名');
 
     // 类型闸门：对话框的过滤器只管「显示」，手打文件名仍能返回任意路径。
     // openFileWithRoot 是唯一没有 isOpenable 拦截的入口，必须自己拦。
@@ -5166,7 +5294,7 @@ async function main() {
     console.log('\n[类型闸门：路径框 / 第二实例转发 / 拖入]');
     // 这三个入口各带一份自己的「不支持」文案（app.js 两处 + dragdrop.js 一处）。
     // 以前只有对话框与目录树灰显有断言：文案被改坏、或某个入口悄悄不再拦截，都不会变红。
-    const NOT_OPENABLE = '不支持该文件类型；轻瞄专注查看 Markdown、代码、图片与音视频';
+    const NOT_OPENABLE = '不支持该文件类型；轻瞄专注查看 Markdown、PDF、脑图、代码、图片与音视频';
     const ZIP = E2E_ROOT + '\\pack.zip';
     const CODE_FILE = E2E_ROOT + '\\config.json';
 
@@ -5971,6 +6099,766 @@ async function main() {
     eq(pvReopen.a.top, pvA.init.top, '关闭 A 再打开：回到顶部（与初始一致）');
 
     /* ── 视图状态随会话落盘 ─────────────────────────────── */
+    console.log('\n[脑图查看器：XMind 渲染与交互]');
+    // 后端解析（ZIP / content.json / content.xml）由 cargo test 覆盖；这里验证前端查看器：
+    // 打开链路只调 read_mindmap、向右逻辑图布局（父子 / 兄弟不重叠）、折叠展开、备注面板、
+    // 缩放（按钮 / 百分比 / Escape 取消 / Ctrl+滚轮）、多画布切换、错误态与 20MB 闸门。
+    const mind = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const cnt = (c) => window.__E2E_CALLS__.filter((x) => x === c).length;
+      const box = () => document.querySelector('#mindview');
+      const M = window.__E2E_MIND_FIXTURES__;
+      const q = (sel) => [...box().querySelectorAll(sel)];
+      const nodes = () => q('.mm-node');
+      const texts = () => nodes().map((n) => n.querySelector('.mm-text').textContent);
+      const nodeByText = (t) => nodes().find((n) => n.querySelector('.mm-text').textContent === t);
+      const pctOf = () => box().querySelector('.mm-pct').value;
+      const viewOf = () => {
+        const t = T.findTab(M.css);
+        return t && t.mindView ? JSON.parse(JSON.stringify(t.mindView)) : null;
+      };
+      await T.closeAllTabs();
+      await wait(80);
+      const readBefore = { text: cnt('read_text'), mind: cnt('read_mindmap') };
+      await T.openTab(M.css);
+      let ready = false;
+      for (let i = 0; i < 80; i++) {
+        await wait(50);
+        if (box() && !box().hidden && nodes().length && q('.mm-link').length) { ready = true; break; }
+      }
+      const b = box();
+      const rects = nodes().map((n) => {
+        const r = n.getBoundingClientRect();
+        return { text: n.querySelector('.mm-text').textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      });
+      const rectOf = (t) => rects.find((r) => r.text === t);
+      const overlap = (a, c) => !!(a && c) && a.left < c.right - 0.5 && c.left < a.right - 0.5 && a.top < c.bottom - 0.5 && c.top < a.bottom - 0.5;
+      const first = {
+        ready,
+        readTextDelta: cnt('read_text') - readBefore.text,
+        readMindDelta: cnt('read_mindmap') - readBefore.mind,
+        boxHidden: b.hidden,
+        docHidden: document.querySelector('#doc').hidden,
+        docEmpty: document.querySelector('#doc').innerHTML === '',
+        scrollerHidden: document.querySelector('#scroller').hidden,
+        pdfHidden: document.querySelector('#pdfview').hidden,
+        imgHidden: document.querySelector('#imgview').hidden,
+        texts: texts(),
+        links: q('.mm-link').length,
+        meta: b.querySelector('.mm-meta').textContent,
+        metaColor: getComputedStyle(b.querySelector('.mm-meta')).color,
+        sheetHidden: b.querySelector('.mm-sheet').hidden,
+        sheetOpts: [...b.querySelectorAll('.mm-sheet option')].map((o) => o.textContent),
+        toggleCount: q('.mm-toggle').length,
+        dotCount: q('.mm-dot').length,
+        rootLeft: rectOf('CSS') && rectOf('CSS').left,
+        childLeft: rectOf('盒模型') && rectOf('盒模型').left,
+        depthX: ['CSS', '盒模型', 'margin'].map((t) => rectOf(t) && rectOf(t).left),
+        rootVsChild: overlap(rectOf('CSS'), rectOf('选择器')),
+        parentVsChild: overlap(rectOf('盒模型'), rectOf('margin')),
+        leafOverlap: overlap(rectOf('margin'), rectOf('padding')),
+        nodeStyles: ['CSS', '盒模型', 'margin'].map((t) => {
+          const cs = getComputedStyle(nodeByText(t));
+          return [t, cs.borderTopColor, cs.fontWeight].join('|');
+        }),
+        // 边框宽度会按设备像素对齐（DPR 1.5 下 3px 读到 2.66667px），记录原值由外层按 1 设备像素容差核对
+        nodeBorderW: {
+          dpr: window.devicePixelRatio || 1,
+          root: parseFloat(getComputedStyle(nodeByText('CSS')).borderTopWidth),
+          l1: parseFloat(getComputedStyle(nodeByText('盒模型')).borderTopWidth),
+          plain: parseFloat(getComputedStyle(nodeByText('margin')).borderTopWidth),
+        },
+        bordersByTheme: (() => {
+          const html = document.documentElement;
+          const prev = html.getAttribute('data-theme');
+          const out = {};
+          for (const th of ['light', 'dark', 'green', 'paper']) {
+            html.setAttribute('data-theme', th);
+            out[th] = {
+              root: getComputedStyle(nodeByText('CSS')).borderTopColor,
+              l1: getComputedStyle(nodeByText('盒模型')).borderTopColor,
+              child: getComputedStyle(nodeByText('margin')).borderTopColor,
+            };
+          }
+          if (prev === null) html.removeAttribute('data-theme'); else html.setAttribute('data-theme', prev);
+          return out;
+        })(),
+      };
+
+      // 折叠 / 展开
+      nodeByText('盒模型').querySelector('.mm-toggle').click();
+      const clamped = () => texts().length;
+      const collapsed = {
+        count: clamped(),
+        meta: box().querySelector('.mm-meta').textContent,
+        metaTitle: box().querySelector('.mm-meta').title,
+        hasMargin: texts().includes('margin'),
+        links: q('.mm-link').length,
+        more: (nodeByText('盒模型').querySelector('.mm-more') || {}).textContent || '',
+        moreTitle: (nodeByText('盒模型').querySelector('.mm-more') || {}).title || '',
+        toggleTitle: nodeByText('盒模型').querySelector('.mm-toggle').title,
+        cls: nodeByText('盒模型').className,
+      };
+      nodeByText('盒模型').querySelector('.mm-toggle').click();
+      const expanded = {
+        count: texts().length, links: q('.mm-link').length, more: !!nodeByText('盒模型').querySelector('.mm-more'),
+        meta: box().querySelector('.mm-meta').textContent,
+        metaTitle: box().querySelector('.mm-meta').title,
+      };
+
+      // 选中与备注面板
+      nodeByText('选择器').click();
+      const noteEl = box().querySelector('.mm-note');
+      const note = {
+        hidden: noteEl.hidden,
+        title: noteEl.querySelector('.mm-note-title').textContent,
+        body: noteEl.querySelector('.mm-note-body').textContent,
+        sel: nodeByText('选择器').classList.contains('is-sel'),
+      };
+      noteEl.querySelector('.mm-note-close').click();
+      const afterNoteClose = { hidden: noteEl.hidden, sel: nodeByText('选择器').classList.contains('is-sel') };
+      nodeByText('margin').click();
+      const plainSel = { hidden: noteEl.hidden, sel: nodeByText('margin').classList.contains('is-sel') };
+      nodeByText('margin').click();
+      const toggledOff = { sel: nodeByText('margin').classList.contains('is-sel') };
+
+      // 缩放：实际大小 / ± / 百分比输入 / Escape / Ctrl+滚轮
+      const bar = box().querySelector('.mm-bar');
+      const clickMv = (act) => bar.querySelector('[data-mm="' + act + '"]').click();
+      const isOn = (act) => bar.querySelector('[data-mm="' + act + '"]').classList.contains('is-on');
+      const tabEl = document.querySelector('#tabs .tab');
+      const tabTitle = tabEl && tabEl.querySelector('.ttitle');
+      // 工具条第一个可见元素：单画布是布局按钮，多画布是画布下拉
+      const firstVis = [...bar.children].find((c) => !c.hidden && getComputedStyle(c).display !== 'none');
+      const z0 = { pct: pctOf(), view: viewOf(), padLeft: getComputedStyle(bar).paddingLeft, fitOn: isOn('fit'), actualOn: isOn('actual'),
+        // 各元素相对自身容器左缘的偏移之差（不受标签栏横向滚动 / 视口坐标影响）：工具条最左元素 ← 标签标题文字
+        titleGap: tabTitle && firstVis ? Math.round(((firstVis.getBoundingClientRect().left - bar.getBoundingClientRect().left) - (tabTitle.getBoundingClientRect().left - tabEl.getBoundingClientRect().left)) * 10) / 10 : null };
+      clickMv('actual');
+      const z1 = { pct: pctOf(), view: viewOf(), fitOn: isOn('fit'), actualOn: isOn('actual') };
+      clickMv('in');
+      const z2 = { pct: pctOf(), view: viewOf(), fitOn: isOn('fit'), actualOn: isOn('actual') };
+      clickMv('out');
+      const z3 = { pct: pctOf(), fitOn: isOn('fit'), actualOn: isOn('actual') };
+      const pct = box().querySelector('.mm-pct');
+      pct.focus(); pct.value = '150';
+      pct.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      const z4 = { pct: pctOf(), view: viewOf(), focused: document.activeElement === pct, fitOn: isOn('fit'), actualOn: isOn('actual') };
+      pct.focus(); pct.value = 'abc'; pct.blur();
+      const z5 = { pct: pctOf(), view: viewOf() };
+      pct.focus(); pct.value = '300';
+      pct.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      const z6 = { pct: pctOf(), view: viewOf() };
+      const scrollEl = box().querySelector('.mm-scroll');
+      const plainWheel = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+      scrollEl.dispatchEvent(plainWheel);
+      const ctrlWheel = new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true, clientX: 120, clientY: 120 });
+      scrollEl.dispatchEvent(ctrlWheel);
+      const z7 = { prevented: ctrlWheel.defaultPrevented, plainPrevented: plainWheel.defaultPrevented, scale: viewOf().scale, fit: viewOf().fit };
+
+      // 多画布切换：切过去适应窗口、切回来记住画布
+      const sheet = box().querySelector('.mm-sheet');
+      sheet.value = '1';
+      sheet.dispatchEvent(new Event('change', { bubbles: true }));
+      const s1 = { texts: texts(), meta: box().querySelector('.mm-meta').textContent, links: q('.mm-link').length, view: viewOf() };
+      sheet.value = '0';
+      sheet.dispatchEvent(new Event('change', { bubbles: true }));
+      const s2 = { count: texts().length, meta: box().querySelector('.mm-meta').textContent, view: viewOf() };
+
+      // 设回 150% 并折叠一个节点，然后切到另一份脑图再切回：
+      // 缩放随标签恢复、折叠状态不持久化（默认全展开）
+      pct.focus(); pct.value = '150'; pct.blur();
+      nodeByText('盒模型').querySelector('.mm-toggle').click();
+      const collapsedBeforeLeave = texts().length;
+      const readBeforeOther = cnt('read_mindmap');
+      await T.openTab(M.other);
+      await wait(200);
+      const o1 = {
+        texts: texts(),
+        sheetHidden: box().querySelector('.mm-sheet').hidden,
+        meta: box().querySelector('.mm-meta').textContent,
+        links: q('.mm-link').length,
+        readDelta: cnt('read_mindmap') - readBeforeOther,
+      };
+      const readBeforeBack = cnt('read_mindmap');
+      await T.activateTab(M.css);
+      await wait(250);
+      const b2 = {
+        texts: texts(),
+        pct: pctOf(),
+        view: viewOf(),
+        sheetVal: box().querySelector('.mm-sheet').value,
+        readDelta: cnt('read_mindmap') - readBeforeBack,
+      };
+
+      // 关闭脑图标签：先关 css（相邻是 other，查看器换成 other），再关最后一个回到空态
+      await T.closeTab(M.css);
+      await wait(150);
+      const afterCloseCss = {
+        cssGone: !S.state.session.tabs.some((t) => t.path === M.css),
+        activeOther: String(S.state.session.active || ''),
+        boxHidden: box().hidden,
+        texts: texts(),
+      };
+      await T.closeTab(M.other);
+      await wait(150);
+      const afterAllClosed = { boxHidden: box().hidden, children: box().children.length, emptyShown: !document.querySelector('#empty').hidden };
+
+      // 错误态：后端报加密 / 损坏
+      await T.openTab(M.broken);
+      await wait(250);
+      const bb = box();
+      const err = {
+        hidden: bb.hidden,
+        barHidden: bb.querySelector('.mm-bar').hidden,
+        scrollHidden: bb.querySelector('.mm-scroll').hidden,
+        statusHidden: bb.querySelector('.mm-status').hidden,
+        statusText: bb.querySelector('.mm-status').textContent,
+        isErr: bb.querySelector('.mm-status').classList.contains('is-err'),
+        nodes: bb.querySelectorAll('.mm-node').length,
+      };
+      await T.closeTab(M.broken);
+      await wait(100);
+
+      // 超过 20MB：弹提示、不建标签、不调 read_mindmap
+      await T.openTab(M.other);
+      await wait(150);
+      const activeBeforeHuge = String(S.state.session.active || '');
+      const tabsBeforeHuge = S.state.session.tabs.length;
+      const mindBeforeHuge = cnt('read_mindmap');
+      const hugeP = T.openTab(M.huge);
+      let modalShown = false;
+      for (let i = 0; i < 40; i++) {
+        await wait(50);
+        const m = document.querySelector('#modal');
+        if (m && !m.hidden) { modalShown = true; break; }
+      }
+      const m = document.querySelector('#modal');
+      const hugeText = modalShown ? m.textContent : '';
+      if (modalShown) m.querySelector('[data-act="ok"]').click();
+      await hugeP;
+      await wait(120);
+      const huge = {
+        modalShown, hugeText, activeBeforeHuge,
+        tabsDelta: S.state.session.tabs.length - tabsBeforeHuge,
+        mindCalls: cnt('read_mindmap') - mindBeforeHuge,
+        active: String(S.state.session.active || ''),
+        modalClosed: document.querySelector('#modal').hidden,
+      };
+      await T.closeAllTabs();
+      return { first, collapsed, expanded, note, afterNoteClose, plainSel, toggledOff, z0, z1, z2, z3, z4, z5, z6, z7, s1, s2, collapsedBeforeLeave, o1, b2, afterCloseCss, afterAllClosed, err, huge };
+    })()`);
+    ok(mind.first.ready, '打开 .xmind 后 #mindview 渲染出节点与连线');
+    eq(mind.first.readTextDelta, 0, '打开脑图不走 read_text');
+    eq(mind.first.readMindDelta, 1, '打开脑图只调一次 read_mindmap');
+    eq(mind.first.boxHidden, false, '#mindview 显示');
+    eq(mind.first.docHidden, true, '正文 #doc 收起');
+    eq(mind.first.docEmpty, true, '正文 #doc 清空（不残留上一篇文档）');
+    eq(mind.first.scrollerHidden, true, '文档滚动容器收起');
+    eq(mind.first.pdfHidden, true, 'PDF 查看器保持隐藏');
+    eq(mind.first.imgHidden, true, '图片查看器保持隐藏');
+    eq(mind.first.texts.slice().sort().join(','),
+      ['CSS', '选择器', '类选择器', '属性选择器', '盒模型', 'margin', 'padding', 'border'].sort().join(','),
+      '八个节点全部渲染（DFS 顺序）');
+    eq(mind.first.links, 7, '7 条连线（树边数 = 节点数 - 1）');
+    eq(mind.first.meta, '全图 8 个节点 · 2.3 KB', '工具条右端显示全图节点数与文件体积');
+    eq(mind.first.metaColor, 'rgb(89, 96, 106)', '信息带用 --text-2（不再用偏淡的 --text-3）');
+    eq(mind.first.sheetHidden, false, '多画布时显示画布下拉');
+    eq(mind.first.sheetOpts.join('|'), 'CSS 知识图谱|第二张画布', '画布下拉列出全部画布标题');
+    eq(mind.first.toggleCount, 3, '有子节点的 3 个节点各带一个折叠按钮');
+    eq(mind.first.dotCount, 2, '带备注的节点显示备注圆点（选择器、盒模型）');
+    ok(mind.first.childLeft > mind.first.rootLeft + 20,
+      `向右逻辑图：一级子节点在根节点右侧（${mind.first.rootLeft} → ${mind.first.childLeft}）`);
+    ok(mind.first.depthX[0] < mind.first.depthX[1] && mind.first.depthX[1] < mind.first.depthX[2],
+      '越深越靠右（根 < 一级 < 叶子）');
+    eq(mind.first.rootVsChild, false, '根与一级子节点不重叠');
+    eq(mind.first.parentVsChild, false, '父节点与子节点不重叠');
+    eq(mind.first.leafOverlap, false, '相邻兄弟节点不重叠');
+    eq(mind.first.nodeStyles.join(' || '),
+      'CSS|rgb(47, 111, 237)|600 || 盒模型|rgb(143, 178, 245)|600 || margin|rgb(189, 195, 205)|400',
+      '节点颜色与字重：中心主题 / 一级分支加粗、其它子节点加深色边框');
+    const bwTol = 1 / mind.first.nodeBorderW.dpr + 0.001;
+    ok(Math.abs(mind.first.nodeBorderW.root - 3) <= bwTol && mind.first.nodeBorderW.root > mind.first.nodeBorderW.l1,
+      `中心主题边框 3px（实测 ${mind.first.nodeBorderW.root}px）`);
+    ok(Math.abs(mind.first.nodeBorderW.l1 - 2) <= bwTol && mind.first.nodeBorderW.l1 > mind.first.nodeBorderW.plain,
+      `一级分支边框 2px（实测 ${mind.first.nodeBorderW.l1}px）`);
+    ok(Math.abs(mind.first.nodeBorderW.plain - 1) <= bwTol,
+      `其它子节点边框 1px（实测 ${mind.first.nodeBorderW.plain}px）`);
+    // 脑图节点边框三层各自一套专用令牌（不跟随通用 --border-strong / --accent-border）
+    for (const [th, exp] of [
+      ['light', { root: 'rgb(47, 111, 237)', l1: 'rgb(143, 178, 245)', child: 'rgb(189, 195, 205)' }],
+      ['dark', { root: 'rgb(108, 155, 255)', l1: 'rgb(76, 107, 176)', child: 'rgb(78, 86, 98)' }],
+      ['green', { root: 'rgb(47, 122, 79)', l1: 'rgb(111, 164, 133)', child: 'rgb(159, 182, 157)' }],
+      ['paper', { root: 'rgb(154, 91, 30)', l1: 'rgb(191, 147, 87)', child: 'rgb(184, 165, 131)' }],
+    ]) {
+      eq(mind.first.bordersByTheme[th], exp, `${th} 主题脑图三层边框走专用 --mm-* 色值`);
+    }
+    eq(mind.collapsed.count, 5, '折叠「盒模型」后隐藏其 3 个子节点');
+    eq(mind.collapsed.hasMargin, false, '被折叠的子节点不在 DOM 中');
+    eq(mind.collapsed.links, 4, '连线随折叠减少（7 → 4）');
+    eq(mind.collapsed.more, '+3', '折叠节点显示隐藏子节点数 +3');
+    eq(mind.collapsed.moreTitle, '已折叠 3 个子节点', '+N 角标悬停说明折叠数量');
+    eq(mind.collapsed.toggleTitle, '展开子节点', '折叠后按钮提示变为「展开子节点」');
+    eq(mind.collapsed.cls.includes('is-collapsed'), true, '折叠节点带 is-collapsed');
+    eq(mind.collapsed.meta, '全图 5 / 8 个节点 · 2.3 KB', '折叠后信息带写成「可见 / 全图」且保留体积');
+    eq(mind.collapsed.metaTitle, '当前显示 5 个，全图共 8 个节点', '折叠时信息带悬停说明可见与全图数量');
+    eq(mind.expanded.count, 8, '再次点击展开恢复 8 个节点');
+    eq(mind.expanded.links, 7, '展开后连线恢复 7 条');
+    eq(mind.expanded.more, false, '展开后 +N 角标移除');
+    eq(mind.expanded.meta, '全图 8 个节点 · 2.3 KB', '展开后信息带恢复「全图 N 个节点」');
+    eq(mind.expanded.metaTitle, '', '全展开时信息带无悬停说明');
+    eq(mind.note.hidden, false, '点带备注的节点显示备注面板');
+    eq(mind.note.title, '选择器', '备注面板标题是节点标题');
+    eq(mind.note.body, '基础选择器：类、ID、属性', '备注正文是节点备注');
+    eq(mind.note.sel, true, '被选中的节点高亮');
+    eq(mind.afterNoteClose.hidden, true, '点关闭按钮收起备注');
+    eq(mind.afterNoteClose.sel, false, '关闭备注同时取消选中');
+    eq(mind.plainSel.hidden, true, '点无备注节点不显示备注面板');
+    eq(mind.plainSel.sel, true, '无备注节点仍可选中');
+    eq(mind.toggledOff.sel, false, '再点一次取消选中');
+    eq(mind.z0.padLeft, '13px', '脑图工具条左侧留白 13px（标签 border 1px + padding 12px）');
+    ok(mind.z0.titleGap !== null && Math.abs(mind.z0.titleGap) <= 0.5, `脑图工具条最左元素与标签标题文字左缘对齐（差值 ${mind.z0.titleGap}px）`);
+    eq(mind.z0.pct, '100%', '初始按适应窗口显示（小图不放大超过 100%）');
+    eq(mind.z0.view, null, '未操作前不写标签视图状态');
+    eq(mind.z0.fitOn, true, '初始「适应窗口」按钮选中高亮');
+    eq(mind.z0.actualOn, false, '初始「实际大小 100%」不亮');
+    eq(mind.z1.pct, '100%', '点「实际大小」后 100%');
+    eq(mind.z1.view, { sheet: 'sheet-css', scale: 1, fit: false, layout: 'right' }, '实际大小：退出适应窗口并写入标签视图状态');
+    eq(mind.z1.fitOn, false, '点「实际大小」后「适应窗口」取消高亮');
+    eq(mind.z1.actualOn, true, '点「实际大小」后 1:1 按钮亮起');
+    eq(mind.z2.pct, '120%', '放大一档 120%');
+    eq(mind.z2.view, { sheet: 'sheet-css', scale: 1.2, fit: false, layout: 'right' }, '放大写入标签视图状态（1.2）');
+    eq(mind.z2.fitOn, false, '手动放大后「适应窗口」不亮');
+    eq(mind.z2.actualOn, false, '手动放大后 1:1 按钮熄灭');
+    eq(mind.z3.pct, '100%', '缩小回 100%');
+    eq(mind.z3.actualOn, true, '缩回 100% 时 1:1 按钮重新亮起');
+    eq(mind.z4.pct, '150%', '百分比输入 150 回车生效');
+    eq(mind.z4.view, { sheet: 'sheet-css', scale: 1.5, fit: false, layout: 'right' }, '百分比输入写入视图状态');
+    eq(mind.z4.focused, false, '回车后输入框失焦');
+    eq(mind.z4.fitOn, false, '输入 150% 后「适应窗口」不亮');
+    eq(mind.z4.actualOn, false, '输入 150% 后 1:1 按钮熄灭');
+    eq(mind.z5.pct, '150%', '非法百分比不生效，显示回落到当前比例');
+    eq(mind.z5.view, { sheet: 'sheet-css', scale: 1.5, fit: false, layout: 'right' }, '非法百分比不改视图状态');
+    eq(mind.z6.pct, '150%', 'Escape 取消输入');
+    eq(mind.z6.view, { sheet: 'sheet-css', scale: 1.5, fit: false, layout: 'right' }, 'Escape 不改视图状态');
+    eq(mind.z7.plainPrevented, false, '普通滚轮不拦截（保持滚动）');
+    eq(mind.z7.prevented, true, 'Ctrl+滚轮拦截页面默认缩放');
+    ok(mind.z7.scale > 1.5 * 1.05 && mind.z7.scale < 1.5 * 1.2, `Ctrl+滚轮放大 10%（1.5 → ${mind.z7.scale}）`);
+    eq(mind.z7.fit, false, 'Ctrl+滚轮退出适应窗口');
+    eq(mind.s1.texts.join(','), '第二张画布根,子节点', '切换画布渲染第二张画布的节点');
+    eq(mind.s1.meta, '全图 2 个节点 · 2.3 KB', '切换画布后全图节点数跟随（体积仍为同一文件）');
+    eq(mind.s1.links, 1, '第二张画布 1 条连线');
+    eq(mind.s1.view.sheet, 'sheet-2', '当前画布写入视图状态');
+    eq(mind.s1.view.fit, true, '切换画布回到适应窗口');
+    eq(mind.s2.count, 8, '切回第一张画布恢复 8 个节点');
+    eq(mind.s2.meta, '全图 8 个节点 · 2.3 KB', '切回第一张画布节点总数恢复');
+    eq(mind.s2.view.sheet, 'sheet-css', '视图状态记录回第一张画布');
+    eq(mind.collapsedBeforeLeave, 5, '离开前第一张画布折叠了「盒模型」');
+    eq(mind.o1.texts.join(','), '另一份脑图,唯一子节点', '打开另一份脑图换成它的节点');
+    eq(mind.o1.sheetHidden, true, '单画布脑图不显示画布下拉');
+    eq(mind.o1.meta, '全图 2 个节点 · 900 B', '另一份脑图节点总数与体积随文件变化');
+    eq(mind.o1.links, 1, '另一份脑图 1 条连线');
+    eq(mind.o1.readDelta, 1, '另一份脑图重新调 read_mindmap');
+    eq(mind.b2.texts.length, 8, '切回原脑图：折叠状态不持久化（默认全展开，8 个节点全部可见）');
+    eq(mind.b2.pct, '150%', '切回原脑图恢复标签上的缩放 150%');
+    eq(mind.b2.view, { sheet: 'sheet-css', scale: 1.5, fit: false, layout: 'right' }, '切回原脑图恢复视图状态');
+    eq(mind.b2.sheetVal, '0', '切回原脑图恢复画布选择');
+    eq(mind.b2.readDelta, 1, '切回原脑图缓存已被顶掉，重新读一次');
+    eq(mind.afterCloseCss.cssGone, true, '关闭脑图标签后标签移除');
+    ok(String(mind.afterCloseCss.activeOther).toLowerCase().endsWith('other.xmind'), '关闭当前脑图标签后激活相邻脑图标签');
+    eq(mind.afterCloseCss.boxHidden, false, '相邻制图标签仍是脑图：查看器保持显示');
+    eq(mind.afterCloseCss.texts.join(','), '另一份脑图,唯一子节点', '查看器换成相邻脑图的内容');
+    eq(mind.afterAllClosed.boxHidden, true, '关闭最后一个脑图标签后查看器收起');
+    eq(mind.afterAllClosed.children, 0, '查看器容器清空（DOM 不残留）');
+    eq(mind.afterAllClosed.emptyShown, true, '回到空状态');
+    eq(mind.err.hidden, false, '损坏 / 加密脑图：容器仍显示错误信息');
+    eq(mind.err.barHidden, true, '失败时隐藏工具条');
+    eq(mind.err.scrollHidden, true, '失败时隐藏画布');
+    eq(mind.err.statusHidden, false, '失败时显示错误条');
+    eq(mind.err.isErr, true, '错误条带 is-err 样式');
+    eq(mind.err.statusText, '该脑图已加密，暂不支持读取', '错误条显示后端返回的原因');
+    eq(mind.err.nodes, 0, '失败时不渲染节点');
+    eq(mind.huge.modalShown, true, '超过 20MB 的脑图弹出提示框');
+    ok(mind.huge.hugeText.includes('该脑图约') && mind.huge.hugeText.includes('20 MB'),
+      `提示框写明 20 MB 上限（${mind.huge.hugeText}）`);
+    ok(mind.huge.hugeText.includes('XMind'), '提示框建议用 XMind 等专业脑图软件打开');
+    eq(mind.huge.tabsDelta, 0, '超限脑图不建标签');
+    eq(mind.huge.mindCalls, 0, '超限脑图不调用 read_mindmap');
+    eq(mind.huge.active, mind.huge.activeBeforeHuge, '超限脑图不改变当前活动标签');
+    eq(mind.huge.modalClosed, true, '点「知道了」后提示框关闭');
+    console.log('\n[脑图：布局切换（向右逻辑图 / 左右平衡）]');
+    const mindLayout = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = () => document.querySelector('#mindview');
+      const M = window.__E2E_MIND_FIXTURES__;
+      await T.closeAllTabs();
+      await wait(80);
+      window.__E2E_STATE_WRITES__ = [];
+      await T.openTab(M.css);
+      for (let i = 0; i < 60; i++) {
+        await wait(50);
+        if (box() && !box().hidden && box().querySelector('.mm-node')) break;
+      }
+      const bar = box().querySelector('.mm-bar');
+      const btn = (act) => bar.querySelector('[data-mm="' + act + '"]');
+      const on = (act) => btn(act).classList.contains('is-on');
+      const all = () => [...box().querySelectorAll('.mm-node')];
+      const node = (t) => all().find((n) => n.querySelector('.mm-text').textContent === t);
+      const rect = (t) => { const r = node(t).getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
+      const overlap = (a, c) => !!(a && c) && a.l < c.r - 0.5 && c.l < a.r - 0.5 && a.t < c.b - 0.5 && c.t < a.b - 0.5;
+      const viewOf = () => { const t = T.findTab(M.css); return t && t.mindView ? JSON.parse(JSON.stringify(t.mindView)) : null; };
+      const leftIds = () => all().filter((n) => n.classList.contains('is-left')).map((n) => n.querySelector('.mm-text').textContent).sort().join(',');
+
+      const init = {
+        rightBtn: !!btn('layout-right'), balBtn: !!btn('layout-balanced'),
+        rightOn: on('layout-right'), balOn: on('layout-balanced'),
+        rightTitle: btn('layout-right').title, balTitle: btn('layout-balanced').title,
+        rightLabel: btn('layout-right').getAttribute('aria-label'), balLabel: btn('layout-balanced').getAttribute('aria-label'),
+        barOrder: [...bar.querySelectorAll('button')].map((b) => b.dataset.mm).join(','),
+        fitOn: on('fit'), actualOn: on('actual'),
+        leftCount: all().filter((n) => n.classList.contains('is-left')).length,
+        view: viewOf(),
+      };
+
+      // 切到左右平衡：选择器（第 1 个一级分支）在右，盒模型（第 2 个）在左
+      btn('layout-balanced').click();
+      await wait(80);
+      const cr = rect('CSS');
+      const sr = rect('选择器');
+      const hr = rect('盒模型');
+      const ends = [...box().querySelectorAll('.mm-link')].map((p) => {
+        const a = p.getPointAtLength(0);
+        const b = p.getPointAtLength(p.getTotalLength());
+        return { x1: a.x, x2: b.x };
+      });
+      const bal = {
+        view: viewOf(),
+        rightOn: on('layout-right'), balOn: on('layout-balanced'), fitOn: on('fit'),
+        selRightSide: sr.l >= cr.r - 0.5,
+        boxLeftSide: hr.r <= cr.l + 0.5,
+        leftIds: leftIds(),
+        boxAlign: getComputedStyle(node('盒模型')).textAlign,
+        selAlign: getComputedStyle(node('选择器')).textAlign,
+        rootAlign: getComputedStyle(node('CSS')).textAlign,
+        leavesLeft: ['margin', 'padding', 'border'].every((t) => node(t).classList.contains('is-left')),
+        leafRight: ['类选择器', '属性选择器'].every((t) => !node(t).classList.contains('is-left')),
+        selRightOfLeaf: rect('属性选择器').l >= rect('选择器').r - 0.5,
+        subLeftOfBox: rect('margin').r <= hr.l + 0.5,
+        anyOverlap: overlap(rect('选择器'), cr) || overlap(rect('盒模型'), cr) || overlap(rect('盒模型'), rect('margin')) || overlap(rect('margin'), rect('padding')),
+        boxToggleLeft: (() => { const n = node('盒模型'); const t = n.querySelector('.mm-toggle').getBoundingClientRect(); return t.left < n.getBoundingClientRect().left; })(),
+        selToggleRight: (() => { const n = node('选择器'); const t = n.querySelector('.mm-toggle').getBoundingClientRect(); return t.right > n.getBoundingClientRect().right; })(),
+        leftLink: ends.some((e) => e.x1 > e.x2 + 1),
+        rightLink: ends.some((e) => e.x1 < e.x2 - 1),
+        links: ends.length,
+        boxKidOrder: [...node('盒模型').children].map((c) => c.className),
+        selKidOrder: [...node('选择器').children].map((c) => c.className),
+        boxDotBeforeText: (() => {
+          const n = node('盒模型'); const d = n.querySelector('.mm-dot').getBoundingClientRect();
+          const t = n.querySelector('.mm-text').getBoundingClientRect();
+          return d.right <= t.left + 0.5 && d.left >= n.getBoundingClientRect().left;
+        })(),
+        selDotAfterText: (() => {
+          const n = node('选择器'); const d = n.querySelector('.mm-dot').getBoundingClientRect();
+          const t = n.querySelector('.mm-text').getBoundingClientRect();
+          return d.left >= t.right - 0.5 && d.right <= n.getBoundingClientRect().right + 0.5;
+        })(),
+      };
+
+      // 折叠左侧分支「盒模型」：子树隐藏，仍留左侧（不换边），再展开恢复
+      node('盒模型').querySelector('.mm-toggle').click();
+      await wait(50);
+      const col = {
+        count: all().length,
+        hasMargin: !!node('margin'),
+        boxLeft: node('盒模型').classList.contains('is-left'),
+        boxOnLeft: node('盒模型').getBoundingClientRect().right <= rect('CSS').l + 0.5,
+        selStillRight: !node('选择器').classList.contains('is-left'),
+        links: [...box().querySelectorAll('.mm-link')].length,
+        boxKidOrder: [...node('盒模型').children].map((c) => c.className),
+        boxMarksBeforeText: (() => {
+          const n = node('盒模型'); const m = n.querySelector('.mm-more'); const d = n.querySelector('.mm-dot');
+          const t = n.querySelector('.mm-text').getBoundingClientRect();
+          const mr = m.getBoundingClientRect(); const dr = d.getBoundingClientRect();
+          return m.textContent === '+3' && dr.right <= mr.left + 0.5 && mr.right <= t.left + 0.5;
+        })(),
+      };
+      node('盒模型').querySelector('.mm-toggle').click();
+      await wait(50);
+      const exp = {
+        count: all().length,
+        leftIds: leftIds(),
+        marginLeft: node('margin').classList.contains('is-left'),
+        marginLeftOfBox: rect('margin').r <= node('盒模型').getBoundingClientRect().left + 0.5,
+      };
+
+      // 切回向右逻辑图：左侧类清空、选择器回到根右侧
+      btn('layout-right').click();
+      await wait(80);
+      const back = {
+        view: viewOf(),
+        rightOn: on('layout-right'), balOn: on('layout-balanced'),
+        leftCount: all().filter((n) => n.classList.contains('is-left')).length,
+        childRight: rect('选择器').l >= rect('CSS').r - 0.5,
+        leafRight: rect('margin').l >= rect('盒模型').r - 0.5,
+        align: getComputedStyle(node('盒模型')).textAlign,
+        boxKidOrder: [...node('盒模型').children].map((c) => c.className),
+        boxDotAfterText: (() => {
+          const n = node('盒模型'); const d = n.querySelector('.mm-dot').getBoundingClientRect();
+          const t = n.querySelector('.mm-text').getBoundingClientRect();
+          return d.left >= t.right - 0.5;
+        })(),
+      };
+
+      // 再切到左右平衡，切到另一份脑图再切回：布局随标签恢复
+      btn('layout-balanced').click();
+      await wait(80);
+      await T.openTab(M.other);
+      await wait(200);
+      await T.activateTab(M.css);
+      await wait(250);
+      const restored = {
+        balOn: on('layout-balanced'), rightOn: on('layout-right'),
+        leftIds: leftIds(),
+        boxLeft: node('盒模型').getBoundingClientRect().right <= rect('CSS').l + 0.5,
+        view: viewOf(),
+      };
+      await wait(800);
+      const ws = window.__E2E_STATE_WRITES__ || [];
+      const last = ws.length ? ws[ws.length - 1].req.state : null;
+      const tabSnap = last ? last.session.tabs.find((t) => t.path.toLowerCase().endsWith('/css.xmind')) : null;
+      const snapLayout = tabSnap && tabSnap.mindView ? tabSnap.mindView.layout : null;
+      await T.closeAllTabs();
+      return { init, bal, col, exp, back, restored, snapLayout };
+    })()`);
+    const LEFT_IDS = ['border', 'margin', 'padding', '盒模型'].sort().join(',');
+    ok(mindLayout.init.rightBtn && mindLayout.init.balBtn, '工具条有「向右逻辑图」与「左右平衡」两个布局按钮');
+    eq(mindLayout.init.rightTitle, '向右逻辑图', '向右布局按钮 title 文案');
+    eq(mindLayout.init.balTitle, '左右平衡', '左右平衡按钮 title 文案');
+    eq(mindLayout.init.rightLabel, '向右逻辑图', '向右布局按钮 aria-label');
+    eq(mindLayout.init.balLabel, '左右平衡', '左右平衡按钮 aria-label');
+    eq(mindLayout.init.barOrder, 'layout-right,layout-balanced,out,in,fit,actual', '工具条按钮顺序：两个布局按钮在「缩小（-）」之前，缩放组紧跟其后');
+    eq(mindLayout.init.rightOn, true, '默认「向右逻辑图」按钮选中');
+    eq(mindLayout.init.balOn, false, '默认「左右平衡」按钮不亮');
+    eq(mindLayout.init.leftCount, 0, '向右逻辑图没有左侧节点（无 is-left）');
+    eq(mindLayout.bal.balOn, true, '切到左右平衡后该按钮亮起');
+    eq(mindLayout.bal.rightOn, false, '切到左右平衡后向右按钮熄灭');
+    eq(mindLayout.bal.fitOn, true, '布局按钮与「适应窗口」各自独立（切换后适应窗口仍亮）');
+    eq(mindLayout.bal.view, { sheet: 'sheet-css', scale: 1, fit: true, layout: 'balanced' }, '切换左右平衡写入视图状态 layout: balanced');
+    eq(mindLayout.bal.selRightSide, true, '按子树叶子数贪心：「选择器」分在根右侧');
+    eq(mindLayout.bal.boxLeftSide, true, '按子树叶子数贪心：「盒模型」分在根左侧');
+    eq(mindLayout.bal.leftIds, LEFT_IDS, 'is-left 只落在左侧子树（盒模型 / margin / padding / border）');
+    eq(mindLayout.bal.leavesLeft, true, '左侧一级分支的叶子继承 is-left');
+    eq(mindLayout.bal.leafRight, true, '右侧一级分支的叶子不带 is-left');
+    eq(mindLayout.bal.selRightOfLeaf, true, '右侧：子节点展开在父节点右方');
+    eq(mindLayout.bal.subLeftOfBox, true, '左侧：子节点展开在父节点左方');
+    eq(mindLayout.bal.boxAlign, 'right', '左侧节点文本右对齐');
+    ok(mindLayout.bal.selAlign !== 'right' && mindLayout.bal.rootAlign !== 'right', '右侧节点与根节点保持左对齐');
+    eq(mindLayout.bal.anyOverlap, false, '平衡布局下根 / 父 / 子节点互不重叠');
+    eq(mindLayout.bal.boxToggleLeft, true, '左侧节点的折叠按钮骑在节点左缘');
+    eq(mindLayout.bal.selToggleRight, true, '右侧节点的折叠按钮仍在节点右缘');
+    eq(mindLayout.bal.leftLink, true, '存在向左的连线（起点 x > 终点 x）');
+    eq(mindLayout.bal.rightLink, true, '存在向右的连线（起点 x < 终点 x）');
+    eq(mindLayout.bal.links, 7, '平衡布局连线仍为 7 条');
+    eq(mindLayout.bal.boxKidOrder, ['mm-dot', 'mm-text', 'mm-toggle'], '左侧带备注节点：圆点在文字前（· 文字 折叠按钮）');
+    eq(mindLayout.bal.boxDotBeforeText, true, '左侧节点圆点位于文字左侧且在节点内');
+    eq(mindLayout.bal.selKidOrder, ['mm-text', 'mm-dot', 'mm-toggle'], '右侧带备注节点：圆点仍在文字后（文字 · 折叠按钮）');
+    eq(mindLayout.bal.selDotAfterText, true, '右侧节点圆点位于文字右侧且在节点内');
+    eq(mindLayout.col.count, 5, '折叠左侧「盒模型」隐藏其 3 个子节点');
+    eq(mindLayout.col.hasMargin, false, '左侧折叠后子树不在 DOM');
+    eq(mindLayout.col.boxLeft, true, '折叠后「盒模型」不换边（仍带 is-left）');
+    eq(mindLayout.col.boxOnLeft, true, '折叠后「盒模型」仍在根左侧');
+    eq(mindLayout.col.selStillRight, true, '对侧分支不受折叠影响');
+    eq(mindLayout.col.links, 4, '折叠后连线剩 4 条');
+    eq(mindLayout.col.boxKidOrder, ['mm-dot', 'mm-more', 'mm-text', 'mm-toggle'], '左侧折叠节点：· +3 都在文字前（镜像「文字 +3 ·」）');
+    eq(mindLayout.col.boxMarksBeforeText, true, '左侧折叠后 +3 紧贴文字前、圆点在最左');
+    eq(mindLayout.exp.count, 8, '展开恢复 8 个节点');
+    eq(mindLayout.exp.leftIds, LEFT_IDS, '展开后左侧仍只有盒模型子树');
+    eq(mindLayout.exp.marginLeft, true, '展开后的子节点留在左侧');
+    eq(mindLayout.exp.marginLeftOfBox, true, '展开后子节点仍在父节点左侧');
+    eq(mindLayout.back.view, { sheet: 'sheet-css', scale: 1, fit: true, layout: 'right' }, '切回向右逻辑图写入 layout: right');
+    eq(mindLayout.back.rightOn, true, '切回后向右按钮亮起');
+    eq(mindLayout.back.balOn, false, '切回后左右平衡按钮熄灭');
+    eq(mindLayout.back.leftCount, 0, '向右逻辑图清掉全部 is-left');
+    eq(mindLayout.back.childRight, true, '切回后一级分支回到根右侧');
+    eq(mindLayout.back.leafRight, true, '切回后叶子回到父节点右侧');
+    ok(mindLayout.back.align !== 'right', '切回后节点不再右对齐');
+    eq(mindLayout.back.boxKidOrder, ['mm-text', 'mm-dot', 'mm-toggle'], '切回向右逻辑图：圆点回到文字后');
+    eq(mindLayout.back.boxDotAfterText, true, '切回向右逻辑图：圆点在文字右侧');
+    eq(mindLayout.restored.balOn, true, '切标签再切回：左右平衡按钮恢复选中');
+    eq(mindLayout.restored.rightOn, false, '切标签再切回：向右按钮不亮');
+    eq(mindLayout.restored.leftIds, LEFT_IDS, '切标签再切回：左右平衡布局恢复');
+    eq(mindLayout.restored.boxLeft, true, '切标签再切回：「盒模型」仍在根左侧');
+    eq(mindLayout.restored.view.layout, 'balanced', '切标签再切回：视图状态仍为 balanced');
+    eq(mindLayout.snapLayout, 'balanced', '布局写入会话快照 mindView.layout');
+
+
+    console.log('\n[脑图标签：按钮置灰 / 设置面板 / 视图状态落盘]');
+    const mindUi = await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const box = () => document.querySelector('#mindview');
+      const M = window.__E2E_MIND_FIXTURES__;
+      await T.closeAllTabs();
+      await wait(80);
+      window.__E2E_STATE_WRITES__ = [];
+      await T.openTab(M.css);
+      for (let i = 0; i < 60; i++) {
+        await wait(50);
+        if (box() && !box().hidden && box().querySelector('.mm-node')) break;
+      }
+      const searchBtn = document.querySelector('#btn-search');
+      const outlineBtn = document.querySelector('#btn-outline');
+      const btns = {
+        searchDisabled: searchBtn.disabled, searchTitle: searchBtn.title,
+        outlineDisabled: outlineBtn.disabled, outlineTitle: outlineBtn.title,
+        outlineHidden: document.querySelector('#outline').hidden,
+      };
+      const searchbar = document.querySelector('#searchbar');
+      searchBtn.click();
+      await wait(60);
+      btns.searchbarHidden = searchbar.hidden;
+      const ps = document.querySelector('#panel-settings');
+      if (ps.hidden || ps.classList.contains('is-hiding')) document.querySelector('#btn-settings').click();
+      await wait(80);
+      const dis = (sel) => { const el = ps.querySelector(sel); return el ? el.disabled : null; };
+      const rowInfo = (label) => {
+        const row = [...ps.querySelectorAll('.prow')].find(
+          (r) => r.querySelector('.plabel') && r.querySelector('.plabel').textContent === label);
+        return row ? { off: row.classList.contains('is-off'), title: row.getAttribute('title') || '' } : null;
+      };
+      const netRow = ps.querySelector('[data-netmode]').closest('.prow');
+      const settings = {
+        size: dis('[data-fontsize]'), line: dis('[data-lineheight]'), net: dis('[data-netmode]'),
+        font: dis('[data-font-toggle]'), apply: dis('[data-act="apply-font"]'),
+        sizeRow: rowInfo('字号'), lineRow: rowInfo('行高'), fontRow: rowInfo('字体'),
+        netRow: netRow ? { off: netRow.classList.contains('is-off'), title: netRow.getAttribute('title') || '' } : null,
+      };
+      const beforeSnap = JSON.stringify(S.state.settings);
+      ps.querySelector('[data-fontsize]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      ps.querySelector('[data-lineheight]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      ps.querySelector('[data-netmode]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      ps.querySelector('[data-font-toggle]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await wait(120);
+      const settingsUnchanged = JSON.stringify(S.state.settings) === beforeSnap;
+      const fontMenuHidden = ps.querySelector('.font-menu').hidden;
+      document.querySelector('#btn-settings').click();
+      await wait(150);
+      // 缩放到 125% 并折叠一个节点，等防抖写盘后核对快照
+      const pct = box().querySelector('.mm-pct');
+      pct.focus(); pct.value = '125'; pct.blur();
+      box().querySelector('.mm-node .mm-toggle').click();
+      await wait(700);
+      const writes = window.__E2E_STATE_WRITES__ || [];
+      const last = writes.length ? writes[writes.length - 1].req.state : null;
+      const tabInSnap = last ? last.session.tabs.find((t) => t.path.toLowerCase().endsWith('/css.xmind')) : null;
+      const snapView = tabInSnap ? JSON.parse(JSON.stringify(tabInSnap.mindView || null)) : null;
+      const snapKeys = tabInSnap ? Object.keys(tabInSnap).sort() : [];
+      const hasCollapsed = !!(tabInSnap && tabInSnap.mindView && ('collapsed' in tabInSnap.mindView));
+      const hasCollapsedTop = !!(tabInSnap && 'collapsed' in tabInSnap);
+      await T.closeAllTabs();
+      return { btns, settings, settingsUnchanged, fontMenuHidden, snapView, snapKeys, hasCollapsed, hasCollapsedTop, wrote: writes.length };
+    })()`);
+    eq(mindUi.btns.searchDisabled, true, '脑图标签下搜索按钮置灰');
+    eq(mindUi.btns.searchTitle, '脑图暂不支持文字查找', '搜索按钮提示说明脑图不支持查找');
+    eq(mindUi.btns.searchbarHidden, true, '点击置灰的搜索按钮不展开搜索框');
+    eq(mindUi.btns.outlineDisabled, true, '脑图标签下大纲按钮置灰');
+    eq(mindUi.btns.outlineTitle, '脑图没有大纲', '大纲按钮提示脑图没有大纲');
+    eq(mindUi.btns.outlineHidden, true, '大纲侧栏收起');
+    eq(mindUi.settings.size, true, '设置面板：字号置灰');
+    eq(mindUi.settings.line, true, '设置面板：行高置灰');
+    eq(mindUi.settings.net, true, '设置面板：网络策略置灰');
+    eq(mindUi.settings.font, true, '设置面板：字体置灰');
+    eq(mindUi.settings.apply, true, '设置面板：应用字体按钮置灰');
+    eq(mindUi.settings.sizeRow && mindUi.settings.sizeRow.off, true, '字号行压暗');
+    ok(mindUi.settings.sizeRow && mindUi.settings.sizeRow.title.includes('脑图查看不受此项影响'),
+      `字号行悬停说明提到脑图（${mindUi.settings.sizeRow && mindUi.settings.sizeRow.title}）`);
+    ok(mindUi.settings.netRow && mindUi.settings.netRow.off && mindUi.settings.netRow.title.includes('脑图查看不受此项影响'),
+      '网络策略行压暗且说明提到脑图');
+    eq(mindUi.settingsUnchanged, true, '点击置灰项不改变阅读偏好');
+    eq(mindUi.fontMenuHidden, true, '字体菜单不因点击打开');
+    ok(mindUi.wrote > 0, '查看器操作触发了状态写盘');
+    eq(mindUi.snapView, { sheet: 'sheet-css', scale: 1.25, fit: false, layout: 'right' }, '脑图视图状态写入会话快照');
+    eq(mindUi.snapKeys.join(','), ['mindView', 'path', 'root', 'title'].join(','), '快照标签字段 = 基础字段 + mindView');
+    eq(mindUi.hasCollapsed || mindUi.hasCollapsedTop, false, '快照不包含折叠状态（不落盘）');
+
+    console.log('\n[脑图：目录树不灰显 / 对话框打开]');
+    const mindTree = await evaluate(`(async () => {
+      const Tr = await import('./js/tree.js');
+      const T = await import('./js/tabs.js');
+      const F = await import('./js/filetypes.js');
+      const S = await import('./js/state.js');
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const R = 'C:/e2e-mind';
+      window.__E2E_SCAN_OVERRIDE__ = { 'c:/e2e-mind': { truncated: false, skipped_dirs: 0, entries: [
+        { path: R + '/css.xmind', rel: 'css.xmind', size: 2400, mtime: 1765000002000 },
+        { path: R + '/js.mm', rel: 'js.mm', size: 1600, mtime: 1765000002500 },
+        { path: R + '/pack.zip', rel: 'pack.zip', size: 12, mtime: 1765000000000 },
+      ] } };
+      await Tr.loadFolder(R);
+      await wait(100);
+      const row = (name) => [...document.querySelectorAll('#tree [data-file]')].find((el) => el.dataset.file.endsWith(name));
+      const xm = row('css.xmind');
+      const mm = row('js.mm');
+      const zip = row('pack.zip');
+      const out = {
+        xmFound: !!xm,
+        xmDim: xm ? xm.classList.contains('is-dim') : null,
+        mmFound: !!mm,
+        mmDim: mm ? mm.classList.contains('is-dim') : null,
+        zipDim: zip ? zip.classList.contains('is-dim') : null,
+        isMind: [F.isMind('C:/x/a.xmind'), F.isMind('C:/x/A.XMIND'), F.isMind('C:/x/a.mm'), F.isMind('C:/x/x/JS基础.MM'), F.isMind('C:/x/a.md'), F.isMind('C:/x/a.mmap'), F.isMind('C:/x/a.xmind.bak')],
+        isTextTab: [F.isTextTab('C:/x/a.xmind'), F.isTextTab('C:/x/a.mm'), F.isTextTab('C:/x/a.md')],
+      };
+      window.__E2E_SCAN_OVERRIDE__ = undefined;
+      await Tr.loadFolder(${JSON.stringify(E2E_ROOT)});
+      await T.closeAllTabs();
+      await wait(80);
+      window.__E2E_DIALOG_RETURN__ = window.__E2E_MIND_FIXTURES__.other;
+      document.querySelector('#btn-file').click();
+      for (let i = 0; i < 40; i++) {
+        await wait(50);
+        if (document.querySelector('#mindview .mm-node')) break;
+      }
+      window.__E2E_DIALOG_RETURN__ = undefined;
+      out.dlgActive = String(S.state.session.active || '');
+      out.dlgNodes = [...document.querySelectorAll('#mindview .mm-node .mm-text')].map((n) => n.textContent);
+      out.dlgBoxHidden = document.querySelector('#mindview').hidden;
+      // .mm（FreeMind 单画布）走同一个脑图分支：节点能渲染、画布下拉隐藏
+      await T.closeAllTabs();
+      await wait(60);
+      window.__E2E_DIALOG_RETURN__ = window.__E2E_MIND_FIXTURES__.mm;
+      document.querySelector('#btn-file').click();
+      for (let i = 0; i < 40; i++) {
+        await wait(50);
+        if (document.querySelector('#mindview .mm-node')) break;
+      }
+      window.__E2E_DIALOG_RETURN__ = undefined;
+      out.mmActive = String(S.state.session.active || '');
+      out.mmNodes = [...document.querySelectorAll('#mindview .mm-node .mm-text')].map((n) => n.textContent);
+      out.mmSheetHidden = document.querySelector('#mindview .mm-sheet').hidden;
+      out.mmMeta = (document.querySelector('#mindview .mm-meta') || {}).textContent || '';
+      await T.closeAllTabs();
+      await Tr.loadFolder(${JSON.stringify(E2E_ROOT)});
+      return out;
+    })()`);
+    eq(mindTree.xmFound, true, '目录树列出 .xmind 文件');
+    eq(mindTree.xmDim, false, '.xmind 在目录树中不灰显');
+    eq(mindTree.mmFound, true, '目录树列出 .mm 文件');
+    eq(mindTree.mmDim, false, '.mm 在目录树中不灰显');
+    eq(mindTree.zipDim, true, '对照：不支持的 zip 仍灰显');
+    eq(mindTree.isMind.join(','), 'true,true,true,true,false,false,false', 'isMind 认 .xmind / .mm（大小写不敏感）、不误判相近后缀');
+    eq(mindTree.isTextTab.join(','), 'false,false,true', 'isTextTab 不把脑图（含 .mm）当文本标签');
+    ok(mindTree.dlgActive.toLowerCase().endsWith('other.xmind'), '文件对话框选中 .xmind 打开为脑图标签');
+    eq(mindTree.dlgBoxHidden, false, '对话框打开的脑图显示查看器');
+    eq(mindTree.dlgNodes.join(','), '另一份脑图,唯一子节点', '对话框打开的脑图渲染出节点');
+    ok(mindTree.mmActive.toLowerCase().endsWith('js基础.mm'), '文件对话框选中 .mm 打开为脑图标签');
+    eq(mindTree.mmNodes.join(','), 'JavaScript基础,JavaScript发展历程,ECMAScript 实现', '对话框打开的 .mm 渲染出节点');
+    eq(mindTree.mmSheetHidden, true, '.mm 单画布不显示画布下拉');
+    eq(mindTree.mmMeta, '全图 3 个节点 · 1.6 KB', '.mm 节点总数与体积统计');
+
     console.log('\n[视图状态随会话落盘（重启可恢复）]');
     // 退出软件再打开时，PDF / 图片的缩放与位置由 state.json 恢复。这里核对滚动 / 缩放后
     // 防抖写盘真正写到 disk 的内容里有对应字段；读回校验与查看器恢复由单测 + 上面的切标签用例覆盖。
@@ -6158,6 +7046,170 @@ async function main() {
     ok(errRes.shownBeforeImageClose && errRes.hiddenAfterCloseTabImage, '关闭缺失标签（相邻为图片）后错误条收起');
     ok(errRes.shownBeforeLastClose && errRes.hiddenAfterCloseLastTab && errRes.emptyShown,
       '关闭最后一个缺失标签回到空状态后错误条收起');
+
+    // 大体积图片 / 视频的加载占位：大文件才出现 Loading，就绪后撤掉且不先露空播放器
+    const loadingUi = await evaluate(`(async () => {
+      const I = await import('./js/imageview.js');
+      const M = await import('./js/mediaview.js');
+      const boxI = document.querySelector('#imgview');
+      const boxM = document.querySelector('#mediaview');
+      const nav = { index: -1, total: 0 };
+      const snapImg = () => {
+        const ld = boxI.querySelector('.iv-loading');
+        const im = boxI.querySelector('.iv-img');
+        return {
+          hasLoader: !!ld,
+          loaderVisible: !!(ld && !ld.hidden),
+          loaderText: ld ? ld.textContent : '',
+          spinner: !!(ld && ld.querySelector('.view-spinner')),
+          imgHidden: !!(im && im.hidden),
+          imgShown: !!(im && !im.hidden),
+        };
+      };
+      const snapMv = () => {
+        const box = boxM.querySelector('.mv-loading');
+        const el = boxM.querySelector('.mv-player');
+        return {
+          hasPlaceholder: !!box,
+          placeholderVisible: !!(box && !box.hidden),
+          placeholderText: box ? box.textContent : '',
+          spinner: !!(box && box.querySelector('.view-spinner')),
+          playerHidden: !!(el && el.hidden),
+          preload: el ? el.getAttribute('preload') : '',
+        };
+      };
+      const out = {};
+
+      // 1) 超大图片：加载中先显示转圈 + Loading...，图片藏着不画破图；完成后占位撤掉才露出图片
+      const pBigImg = I.renderImageView('C:/e2e/banner.png', { size: 15 * 1024 * 1024, mtime: 0 }, nav);
+      out.bigImgLoading = snapImg();
+      await pBigImg;
+      out.bigImgDone = snapImg();
+
+      // 2) 小图：不显示 Loading 占位（仍藏着直至就绪，避免破图）
+      const pSmallImg = I.renderImageView('C:/e2e/logo.png', { size: 40, mtime: 0 }, nav);
+      out.smallImgLoading = snapImg();
+      await pSmallImg;
+      out.smallImgDone = snapImg();
+      I.destroyImageView();
+
+      // 3) 超大视频：先显示小播放窗 + Loading...，<video> 藏着不露空播放器框；首帧就绪才换成真视频
+      const pBigVid = M.renderMediaView('C:/e2e/clip.mp4', { size: 120 * 1024 * 1024, mtime: 0 });
+      out.bigVidLoading = snapMv();
+      await pBigVid;
+      out.bigVidBeforeFrame = snapMv();
+      const v = boxM.querySelector('.mv-player');
+      v.dispatchEvent(new Event('loadeddata'));
+      out.bigVidReady = snapMv();
+      M.destroyMediaView();
+
+      // 4) 小视频：不挂占位、直接按 metadata 预载
+      const pSmallVid = M.renderMediaView('C:/e2e/clip.mp4', { size: 1024, mtime: 0 });
+      out.smallVidLoading = snapMv();
+      await pSmallVid;
+      out.smallVidDone = snapMv();
+      M.destroyMediaView();
+      return out;
+    })()`);
+    ok(loadingUi.bigImgLoading.loaderVisible && loadingUi.bigImgLoading.spinner && loadingUi.bigImgLoading.loaderText.includes('Loading...'),
+      '15MB 大图加载中显示转圈 + Loading...');
+    ok(loadingUi.bigImgLoading.imgHidden, '大图加载中 <img> 藏着（不先画破图）');
+    ok(!loadingUi.bigImgDone.loaderVisible && loadingUi.bigImgDone.imgShown, '大图就绪后撤掉 Loading 并显示图片');
+    ok(!loadingUi.smallImgLoading.loaderVisible && !loadingUi.smallImgDone.loaderVisible && loadingUi.smallImgDone.imgShown,
+      '小图不显示 Loading 占位（就绪后正常显示）');
+    ok(loadingUi.bigVidLoading.hasPlaceholder && loadingUi.bigVidLoading.placeholderVisible
+      && loadingUi.bigVidLoading.spinner && loadingUi.bigVidLoading.placeholderText.includes('Loading...'),
+      '120MB 视频加载中显示小播放窗占位 + 转圈 + Loading...');
+    ok(loadingUi.bigVidLoading.playerHidden && loadingUi.bigVidBeforeFrame.playerHidden,
+      '大视频首帧就绪前 <video> 藏着（不先露空播放器框）');
+    eq(loadingUi.bigVidLoading.preload, 'auto', '大视频 preload=auto（保证首帧会加载）');
+    ok(!loadingUi.bigVidReady.playerHidden && !loadingUi.bigVidReady.placeholderVisible,
+      '大视频首帧就绪后撤掉占位、显示真正的播放器');
+    ok(!loadingUi.smallVidLoading.hasPlaceholder && !loadingUi.smallVidDone.hasPlaceholder
+      && !loadingUi.smallVidLoading.playerHidden && loadingUi.smallVidLoading.preload === 'metadata',
+      '小视频不挂 Loading 占位，保持 preload=metadata');
+
+    // PDF / 脑图的加载态：延迟 150ms 才出现（小文件不闪），超过才转圈 + 文案；就绪后撤掉
+    const docLoadingUi = await evaluate(`(async () => {
+      const P = await import('./js/pdfview.js');
+      const V = await import('./js/mindview.js');
+      const snap = (sel, cls) => {
+        const box = document.querySelector(sel);
+        const status = box ? box.querySelector(cls) : null;
+        return {
+          has: !!status,
+          visible: !!(status && !status.hidden && !status.classList.contains('is-err')),
+          text: status ? status.textContent.trim() : '',
+          spinner: !!(status && status.querySelector('.view-spinner')),
+        };
+      };
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      // 监听状态元素是否曾经露出（验证小文件全程不闪、就绪后定时器不会把它重新显示）
+      const watch = (sel, cls) => {
+        const box = document.querySelector(sel);
+        const el = box ? box.querySelector(cls) : null;
+        let ever = !!(el && !el.hidden);
+        const mo = el ? new MutationObserver(() => { if (!el.hidden) ever = true; }) : null;
+        if (mo) mo.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+        return () => { if (mo) mo.disconnect(); return ever; };
+      };
+      const out = {};
+
+      // ① 慢 PDF（300ms）：前 150ms 不露占位，到点才显示转圈 + 文案
+      window.__E2E_PDF_DELAY_MS__ = 300;
+      const pPdf = P.renderPdfView(${JSON.stringify(PDF_FIXTURE.path)}, { size: 1, mtime: 0 }, {});
+      out.pdfEarly = snap('#pdfview', '.pv-status');
+      await sleep(200);
+      out.pdfShown = snap('#pdfview', '.pv-status');
+      await pPdf;
+      out.pdfDone = snap('#pdfview', '.pv-status');
+      P.destroyPdfView();
+      window.__E2E_PDF_DELAY_MS__ = 0;
+
+      // ② 小 PDF（无延迟）：150ms 内完成则全程不闪；就绪后过窗口也不会被挂起的定时器露出
+      const pPdfFast = P.renderPdfView(${JSON.stringify(PDF_FIXTURE.path)}, { size: 1, mtime: 0 }, {});
+      const stopPdf = watch('#pdfview', '.pv-status');
+      await pPdfFast;
+      await sleep(220);
+      out.pdfFastEver = stopPdf();
+      out.pdfFastDone = snap('#pdfview', '.pv-status');
+      P.destroyPdfView();
+
+      // ③ 慢脑图（300ms）：同样延迟出现
+      window.__E2E_MIND_DELAY_MS__ = 300;
+      const pMind = V.renderMindView(${JSON.stringify(MIND_FIXTURE.path)}, { size: 1, mtime: 0 }, {});
+      out.mindEarly = snap('#mindview', '.mm-status');
+      await sleep(200);
+      out.mindShown = snap('#mindview', '.mm-status');
+      await pMind;
+      out.mindDone = snap('#mindview', '.mm-status');
+      V.destroyMindView();
+      window.__E2E_MIND_DELAY_MS__ = 0;
+
+      // ④ 小脑图（无延迟）：全程不闪，就绪后等过延迟窗口仍隐藏
+      const pMindFast = V.renderMindView(${JSON.stringify(MIND_FIXTURE.path)}, { size: 1, mtime: 0 });
+      const stopMind = watch('#mindview', '.mm-status');
+      await pMindFast;
+      await sleep(220);
+      out.mindFastEver = stopMind();
+      out.mindFastDone = snap('#mindview', '.mm-status');
+      V.destroyMindView();
+      return out;
+    })()`);
+    ok(docLoadingUi.pdfEarly.has && !docLoadingUi.pdfEarly.visible,
+      'PDF 加载前 150ms 不显示占位（小文件不闪）');
+    ok(docLoadingUi.pdfShown.visible && docLoadingUi.pdfShown.spinner
+      && docLoadingUi.pdfShown.text.includes('正在打开 PDF'), 'PDF 超过 150ms 显示转圈 + 正在打开 PDF…');
+    ok(!docLoadingUi.pdfDone.has && !docLoadingUi.pdfDone.visible, 'PDF 就绪后移除加载状态');
+    ok(!docLoadingUi.pdfFastEver && !docLoadingUi.pdfFastDone.has,
+      '小 PDF 全程不闪加载态，就绪后定时器不再露出');
+    ok(docLoadingUi.mindEarly.has && !docLoadingUi.mindEarly.visible,
+      '脑图加载前 150ms 不显示占位（小文件不闪）');
+    ok(docLoadingUi.mindShown.visible && docLoadingUi.mindShown.spinner
+      && docLoadingUi.mindShown.text.includes('正在解析脑图'), '脑图超过 150ms 显示转圈 + 正在解析脑图…');
+    ok(!docLoadingUi.mindDone.visible, '脑图就绪后隐藏加载状态');
+    ok(!docLoadingUi.mindFastEver && !docLoadingUi.mindFastDone.visible,
+      '小脑图全程不闪加载态，就绪后定时器不再露出');
 
     console.log(`\n结果：${pass} 通过，${fail} 失败`);
     return fail ? 1 : 0;

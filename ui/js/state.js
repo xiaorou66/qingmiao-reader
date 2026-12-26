@@ -178,6 +178,8 @@ const PDF_SCALE_MIN = 0.3;
 const PDF_SCALE_MAX = 4;
 const IMG_SCALE_MIN = 0.25;
 const IMG_SCALE_MAX = 8;
+const MIND_SCALE_MIN = 0.02;
+const MIND_SCALE_MAX = 4;
 
 function clampNum(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
@@ -200,6 +202,21 @@ export function cleanPdfView(v) {
 }
 
 /** 图片视图：{ path, scale, tx, ty, mode, auto, natW, natH }；结构不对返回 null（按自动判断打开）。 */
+/** 脑图视图：{ sheet, scale, fit, layout }；结构不对返回 null（按默认「适应窗口」+ 向右逻辑图打开）。
+ *  layout 只认 'right' / 'balanced'，其它值回落 'right'。折叠状态按约定不落盘
+ *  （只存缩放、当前画布与布局），所以这里没有折叠字段。 */
+export function cleanMindView(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const scale = Number(v.scale);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  return {
+    sheet: typeof v.sheet === 'string' ? v.sheet : '',
+    scale: clampNum(scale, MIND_SCALE_MIN, MIND_SCALE_MAX),
+    fit: v.fit === true,
+    layout: v.layout === 'balanced' ? 'balanced' : 'right',
+  };
+}
+
 export function cleanImgView(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   if (typeof v.path !== 'string' || !v.path) return null;
@@ -236,6 +253,7 @@ export function snapshot() {
         if (t.pdfThumbsOpen) out.pdfThumbsOpen = true;
         if (t.pdfView) out.pdfView = t.pdfView;
         if (t.imgView) out.imgView = t.imgView;
+        if (t.mindView) out.mindView = t.mindView;
         return out;
       }),
       active: state.session.active,
@@ -324,6 +342,7 @@ export async function loadState() {
           pdfView: cleanPdfView(t.pdfView),
           // 图片视图必须属于当前这张图：路径对不上就丢弃（换图后不能沿用上一张的缩放）
           imgView: iv && samePath(iv.path, p) ? iv : null,
+          mindView: cleanMindView(t.mindView),
           pdfThumbsOpen: t.pdfThumbsOpen === true,
         };
       })

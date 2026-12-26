@@ -4,7 +4,7 @@
 import { state, saveState } from './state.js';
 import { $, esc } from './dom.js';
 import { scrollToAnchor } from './anchorscroll.js';
-import { isImage, isMedia, isPdf, isCode } from './filetypes.js';
+import { isImage, isMedia, isPdf, isMind, isCode } from './filetypes.js';
 
 let observer = null;
 
@@ -107,8 +107,9 @@ export function applyOutline() {
   const onImage = !!active && isImage(active);
   const onMedia = !!active && isMedia(active);
   const onPdf = !!active && isPdf(active);
+  const onMind = !!active && isMind(active);
   const onCode = !!active && isCode(active);
-  const noOutline = onImage || onMedia || onPdf || onCode;
+  const noOutline = onImage || onMedia || onPdf || onMind || onCode;
   if (box && !onPdf) {
     box.hidden = !state.settings.outline || !active || noOutline;
     box.classList.remove('is-pdf-thumbs');
@@ -116,7 +117,7 @@ export function applyOutline() {
   if (btn && (!active || noOutline)) {
     btn.disabled = true;
     btn.classList.add('is-off');
-    btn.title = onImage ? '图片没有大纲' : onMedia ? '音视频没有大纲' : onPdf ? 'PDF 没有大纲' : onCode ? '代码文件没有大纲' : '请先打开一份文件';
+    btn.title = onImage ? '图片没有大纲' : onMedia ? '音视频没有大纲' : onPdf ? 'PDF 没有大纲' : onMind ? '脑图没有大纲' : onCode ? '代码文件没有大纲' : '请先打开一份文件';
   }
 }
 

@@ -1,4 +1,4 @@
-// 生成 17 类文件类型图标（随包安装，供分类 ProgID 的 DefaultIcon 引用）。
+// 生成 18 类文件类型图标（随包安装，供分类 ProgID 的 DefaultIcon 引用）。
 // 纯 Node 实现，无第三方依赖：SDF 画像素 → BMP/PNG → 包成 ICO。
 // 用法：node scripts/make-filetype-icons.js
 //
@@ -262,7 +262,7 @@ function ink(c, x, y, sc, d, col, depth = 1) {
   if (g > 0) blend(c, WHITE, cov * g * GLOSS * depth);
 }
 
-// ── 十七类符号（全部落在 SYM 框内）──────────────────────────
+// ── 十八类符号（全部落在 SYM 框内）──────────────────────────
 const seg = (ax, ay, bx, by, r) => (x, y) => sdSegment(x, y, ax, ay, bx, by, r);
 const LIGHT_BLUE = hex('#9CC6EA'); // 图片类元素描边用的浅蓝
 
@@ -425,9 +425,27 @@ const SYMBOLS = {
     const bot = Math.max(d(15.5, 20, 26.5, 39, 0, 15.5, 29.5, 9.5), -d(15.5, 26, 20.5, 33, 0, 15.5, 29.5, 3.5));
     ink(c, x, y, sc, Math.min(top, bot) * K, col);
   },
+  // 脑图（.xmind 等）：大主方块 + 三条连线 + 三个小方块（绿色渐变）
+  mindmap(c, x, y, sc) {
+    const col = hex('#3D9B5C');
+    const T = 3;
+    // 三条连线：由主方块右侧中心射向三个小方块左侧中心（细线）
+    const links = Math.min(
+      sdSegment(x, y, 120, 115, 149, 88.5, T),
+      sdSegment(x, y, 120, 115, 149, 115, T),
+      sdSegment(x, y, 120, 115, 149, 141.5, T),
+    );
+    ink(c, x, y, sc, links, col);
+    // 主方块（40×40 圆角）
+    ink(c, x, y, sc, sdRoundRect(x, y, 80, 95, 120, 135, 7), col);
+    // 三个小方块（17×17 圆角，上 / 中 / 下，撑满 SYM 纵向）
+    for (const cy of [88.5, 115, 141.5]) {
+      ink(c, x, y, sc, sdRoundRect(x, y, 149, cy - 8.5, 166, cy + 8.5, 4), col);
+    }
+  },
 };
 
-const ORDER = ['code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback', 'css', 'json', 'js', 'web', 'py', 'java', 'c', 'yaml', 'pdf'];
+const ORDER = ['code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback', 'css', 'json', 'js', 'web', 'py', 'java', 'c', 'yaml', 'pdf', 'mindmap'];
 
 function render(kind, S) {
   const k = BASE / S;

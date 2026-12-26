@@ -627,3 +627,19 @@ fn dev_gate_matches_build_profile() {
     // 闸门必须同源，否则会出现前端显示了入口、点下去却被后端拒绝（或正式包冒出入口）。
     assert_eq!(is_dev(), cfg!(debug_assertions));
 }
+
+#[test]
+fn xmind_and_mm_are_openable_args_and_other_mind_formats_are_not() {
+    // 启动参数放行与 read_mindmap 准入共用 mindmap_mime_of 表，不能两处分叉
+    assert_eq!(mindmap_mime_of(Path::new("a.xmind")), Some("application/x-xmind"));
+    assert_eq!(mindmap_mime_of(Path::new("A.XMIND")), Some("application/x-xmind"));
+    assert_eq!(mindmap_mime_of(Path::new("a.mm")), Some("application/x-freemind"));
+    assert_eq!(mindmap_mime_of(Path::new("A.MM")), Some("application/x-freemind"));
+    assert!(is_openable_arg(Path::new("a.xmind")));
+    assert!(is_openable_arg(Path::new("JS基础.mm")));
+    // 私有 / 未支持格式仍不放行（.mmap 是 MindManager，.opml 是后续候选）
+    assert!(!is_openable_arg(Path::new("a.mmap")));
+    assert!(!is_openable_arg(Path::new("a.opml")));
+    assert_eq!(mindmap_mime_of(Path::new("a.mmap")), None);
+    assert_eq!(mindmap_mime_of(Path::new("a.opml")), None);
+}

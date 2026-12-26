@@ -15,6 +15,9 @@ const MIN_SCALE = 0.25;
 const MAX_SCALE = 8;
 const WHEEL_STEP = 1.12;
 
+/** 超过该体积才显示 Loading 占位：小图秒开，闪一下占位反而比空白更晃眼。 */
+export const IMAGE_LOADING_MIN = 5 * 1024 * 1024;
+
 /** 当前挂着的查看器；同一时刻只有一个（一个标签占一次正文区）。 */
 let cur = null;
 
@@ -68,6 +71,15 @@ function createView(box, path, stat, nav) {
   img.className = 'iv-img';
   img.alt = baseName(path);
   img.draggable = false;
+  // 就绪前先藏着：无 src 的 <img> 会先画出破图图标 + alt，正是「先破图再展开」的来源。
+  img.hidden = true;
+
+  // 大图加载占位（小图不建，避免闪一下占位）：转圈 + Loading...
+  const big = !!(stat && stat.size >= IMAGE_LOADING_MIN);
+  const loading = document.createElement('div');
+  loading.className = 'view-loading iv-loading';
+  loading.innerHTML = '<div class="view-spinner"></div><div>Loading...</div>';
+  if (!big) loading.hidden = true;
 
   const info = document.createElement('div');
   info.className = 'iv-info';
@@ -126,7 +138,7 @@ function createView(box, path, stat, nav) {
         `<span class="iv-total">/ ${info2.total}</span></span>`
       : '');
 
-  stage.appendChild(img);
+  stage.append(img, loading);
   box.append(stage, info, bar, prev, next);
 
   const pct = bar.querySelector('.iv-pct');
@@ -483,21 +495,25 @@ function createView(box, path, stat, nav) {
   async function load() {
     setMeta(stat ? fmtSize(stat.size) : '');
     let ok;
+    let url;
     try {
-      const url = await imageSrc(path);
+      url = await imageSrc(path);
       ok = await probe(url);
-      img.src = url;
     } catch (e1) {
       // 协议不可用时降级到 data URL，只降一次（与正文图片的降级口径一致）
       try {
-        const url2 = await readImage(path);
-        ok = await probe(url2);
-        img.src = url2;
+        url = await readImage(path);
+        ok = await probe(url);
       } catch (e2) {
         if (!st.dead) showError(errText(e2) || errText(e1));
         return;
       }
     }
+    if (st.dead) return;
+    img.src = url;
+    // 等真正解码完成、并把默认视图的 transform 算好之后再露出来：
+    // 否则「src 已挂、transform 还是 1:1」的首帧会先画一次原始尺寸再跳成适应窗口。
+    try { await img.decode(); } catch { /* decode 不被支持/拒绝时以 probe 的结果为准 */ }
     if (st.dead) return;
     st.natW = ok.naturalWidth;
     st.natH = ok.naturalHeight;
@@ -505,8 +521,7 @@ function createView(box, path, stat, nav) {
       // 无内在尺寸的 SVG：按原始大小显示，不猜「适应窗口」——猜错就是糊一片
       setMeta((stat ? `${fmtSize(stat.size)} · ` : '') + '宽高 由内容决定');
       setMode('one');
-      ready = true;
-      saveView();
+      reveal();
       return;
     }
     setMeta((stat ? `${fmtSize(stat.size)} · ` : '') + `宽高 ${st.natW} × ${st.natH}`);
@@ -531,7 +546,14 @@ function createView(box, path, stat, nav) {
     } else {
       applyAuto();
     }
+    reveal();
+  }
+
+  /** 布局（模式 / transform）就绪后才把图片露出来，同时撤掉 Loading 占位。 */
+  function reveal() {
     ready = true;
+    loading.hidden = true;
+    img.hidden = false;
     saveView();
   }
 

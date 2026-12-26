@@ -155,7 +155,7 @@ export function officeDialog(path) {
   const name = baseName(path);
   return confirmDialog(`「${name}」是${label}，建议用 WPS Office 或 Microsoft Office 查看。`, {
     okText: '知道了',
-    subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、代码、图片与音视频，不解析 Word / Excel / PPT 的版式、字体和表格。',
+    subText: '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频，不解析 Word / Excel / PPT 的版式、字体和表格。',
   });
 }
 

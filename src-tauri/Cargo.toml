@@ -1,8 +1,8 @@
 [package]
 name = "qingmiaoreader"
-version = "1.2.0"
+version = "1.3.0"
 license = "PolyForm-Noncommercial-1.0.0"
-description = "轻瞄阅读器 / Qingmiao Reader —— 专注查看 AI 工作流中 Markdown、代码、图片与音视频的轻量阅读器"
+description = "轻瞄阅读器 / Qingmiao Reader —— 专注查看 AI 工作流中 Markdown、PDF、脑图、代码、图片与音视频的轻量阅读器"
 edition = "2021"
 rust-version = "1.77"
 
@@ -12,13 +12,19 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# unbounded_depth：脑图 content.json 每层节点会套 4 层 JSON 结构（topic → children → attached → topic），
+# serde_json 默认 128 层递归上限约 30 个节点层级就会误报；深度由 mindmap.rs 自己限流（先扫文本嵌套上限，再按树深检查）。
+serde_json = { version = "1", features = ["unbounded_depth"] }
 tauri-plugin-dialog = "2.0.0-rc.8"
 tauri-plugin-opener = "2.5.5"
 notify = "8.2.0"
 encoding_rs = "0.8.35"
 chrono = "0.4"
 tauri-plugin-single-instance = "2.5.5"
+# 脑图解析（mindmap.rs）：flate2 解 ZIP 里的 deflate 条目，quick-xml 解析旧版 content.xml。
+# 两者都已经在 Cargo.lock 的传递依赖里（tauri 带入），这里只是改为直接依赖，不新增下载。
+flate2 = "1"
+quick-xml = "0.42"
 
 [target.'cfg(windows)'.dependencies]
 # 仅用于 trim_memory：调 WebView2 的 MemoryUsageTargetLevel 接口触发渲染进程回收

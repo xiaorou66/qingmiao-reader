@@ -279,7 +279,7 @@ eq(r.warnings.length, 1, '图标目录读不到 → 1 条告警');
   const byId = Object.fromEntries(CATEGORY_PROGIDS.map((c) => [c.id, c.exts]));
   // 比集合而不是比顺序：钩子里的扩展名按类别分组，顺序不再等于 CODE_LANG 键序。
   const TEXT_FAMILY = CATEGORY_PROGIDS
-    .filter((c) => !['QingMiaoReader.Markdown', 'QingMiaoReader.Image', 'QingMiaoReader.Video', 'QingMiaoReader.Audio', 'QingMiaoReader.Pdf'].includes(c.id))
+    .filter((c) => !['QingMiaoReader.Markdown', 'QingMiaoReader.Image', 'QingMiaoReader.Video', 'QingMiaoReader.Audio', 'QingMiaoReader.Pdf', 'QingMiaoReader.Mind'].includes(c.id))
     .flatMap((c) => c.exts);
   eq([...TEXT_FAMILY].sort(), [...codeExts].sort(),
     '代码 / 配置 / 文本与各专属语言类的扩展名并集与 filetypes.js CODE_LANG 一致');
@@ -289,6 +289,7 @@ eq(r.warnings.length, 1, '图标目录读不到 → 1 条告警');
   eq(byId['QingMiaoReader.Audio'], list('AUDIO_EXTS'), '音频类扩展名与 filetypes.js AUDIO_EXTS 一致');
   eq(byId['QingMiaoReader.Markdown'], list('MD_EXTS'), 'md / markdown 与 filetypes.js MD_EXTS 一致');
   eq(byId['QingMiaoReader.Pdf'], list('PDF_EXTS'), 'PDF 扩展名与 filetypes.js PDF_EXTS 一致');
+  eq(byId['QingMiaoReader.Mind'], list('MIND_EXTS'), 'XMind 脑图扩展名与 filetypes.js MIND_EXTS 一致');
 }
 
 r = checkArtifacts(base({ hookText: null }));
