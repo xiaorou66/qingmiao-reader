@@ -81,6 +81,14 @@
   --netbar-btn-fg: #2F5D9E;
   --netbar-hover-bg: var(--netbar-border);
   --netbar-active-bg: #4A7FCC;
+  /* 提示条 X 按钮 hover/active 背景：透底的半透明灰，不染淡红；X 图标本身仍走危险红 */
+  --netbar-close-hover-bg: rgba(0, 0, 0, .07);
+  --netbar-close-active-bg: rgba(0, 0, 0, .15);
+}
+/* 浅色标签顶条：纯蓝 #2F6FED 太硬，改为同色相柔蓝渐变（须单独写在 [data-theme="light"]，
+   不能放进上面的 :root 块，否则 dark/green/paper 都会继承） */
+[data-theme="light"] {
+  --tab-active-bar: linear-gradient(90deg, #4B80E8 0%, #7AA3EC 62%, #A9C4F2 100%);
 }
 
 [data-theme="dark"] {
@@ -99,6 +107,7 @@
   --text-2: #A7AFB9;
   --text-3: #7B838E;
   --accent: #6C9BFF;
+  --tab-active-bar: linear-gradient(90deg, #78A0FA 0%, #8E8BF0 62%, #A082E4 100%);
   --accent-soft: #263042;
   --accent-border: #34455F;
   /* 脑图预览专用配色（深色主题单独一套，不复用通用令牌） */
@@ -129,6 +138,8 @@
   --netbar-btn-bg: #26354D;
   --netbar-btn-fg: #B8D0F5;
   --netbar-active-bg: #42669F;
+  --netbar-close-hover-bg: var(--danger-soft);
+  --netbar-close-active-bg: var(--danger-soft);
 }
 
 [data-theme="green"] {
@@ -147,6 +158,7 @@
   --text-2: #4C5E52;
   --text-3: #74877A;
   --accent: #2F7A4F;
+  --tab-active-bar: linear-gradient(90deg, #4A8B62 0%, #72A584 62%, #A2C3AE 100%);
   --accent-soft: #D5E8DA;
   --accent-border: #B4D3BF;
   /* 脑图预览专用配色（护眼绿主题单独一套，不复用通用令牌） */
@@ -177,6 +189,8 @@
   --netbar-btn-bg: #E4F4E7;
   --netbar-btn-fg: #226D3C;
   --netbar-active-bg: #287944;
+  --netbar-close-hover-bg: var(--danger-soft);
+  --netbar-close-active-bg: var(--danger-soft);
 }
 
 [data-theme="paper"] {
@@ -195,6 +209,7 @@
   --text-2: #6B6152;
   --text-3: #93887A;
   --accent: #9A5B1E;
+  --tab-active-bar: linear-gradient(90deg, #AB7140 0%, #C4956D 62%, #DCBEA1 100%);
   --accent-soft: #F0DFC2;
   --accent-border: #DCC49A;
   /* 脑图预览专用配色（暖纸主题单独一套，不复用通用令牌） */
@@ -225,7 +240,69 @@
   --netbar-btn-bg: #FFFFFF;
   --netbar-btn-fg: #7A5C12;
   --netbar-active-bg: #936D13;
+  --netbar-close-hover-bg: var(--danger-soft);
+  --netbar-close-active-bg: var(--danger-soft);
 }
+
+/* ── 设计令牌：烟紫（浅色底，蓝色系令牌统一转低饱和紫灰；文字用等亮度纯中性灰） ── */
+[data-theme="lilac"] {
+  --pdf-bg: #DFDDE3;
+  --surface: #F9F8FA;
+  --surface-2: #F1EFF3;
+  --hover: #EFEDF1;
+  --tb-hover: #E5E2EA;
+  --tb-active: #D8D4DF;
+  --border: #E7E5EA;
+  --border-strong: #D7D4DC;
+  --tab-sep: #D7D4DC;
+  --text: #222222;
+  --text-2: #5F5F5F;
+  --text-3: #909090;
+  --accent: #8565BC;
+  --accent-soft: #F3EFF8;
+  --accent-border: #D8C9EA;
+  /* 侧栏 hover / 选中态：靠明度加深拉开层次，紫调不加重；选中文字紫更沉稳厚重 */
+  --side-hover: #E6E3EB;
+  --side-active-bg: #DAD5E3;
+  --side-active-fg: #5C4088;
+  --link-fg: #7850C0;
+  /* 应用图标同款紫→藕粉渐变（标签顶条与空状态主按钮共用） */
+  --icon-grad: linear-gradient(120deg, #A38AD4 0%, #AE92CE 62%, #DFA9CB 100%);
+  --tab-active-bar: var(--icon-grad);
+  /* 脑图预览专用 */
+  --mm-root-bg: #F3EFF8;
+  --mm-root-border: #8565BC;
+  --mm-l1-border: #B79EDB;
+  --mm-child-border: #C2BECA;
+  --mm-link: #8565BC;
+  --code-bg: #F8F7FA;
+  --code-inline-bg: #F0EEF2;
+  --quote-bg: #FBF9FC;
+  --table-head: #F7F5F9;
+  --mark-bg: #E6D4F4;
+  /* 语法高亮与危险红：按烟紫调过的独立一套（此前仅 func / comment 有定义，其余沿用浅蓝默认值） */
+  --hl-keyword: #7E3B9B;
+  --hl-string: #2E7A55;
+  --hl-number: #B25A1E;
+  --hl-func: #8565BC;
+  --hl-type: #8A6A00;
+  --hl-attr: #B03A6B;
+  --hl-comment: #909090;
+  --hl-deletion: #B3263A;
+  --danger-strong: #8A1F2E;
+  --danger-soft: #F6E6EB;
+  /* 网络资源提示条：底与边线加深以贴近浅色原版的辨识度，紫调仍克制 */
+  --netbar-bg: #EBE4F4;
+  --netbar-border: #8E6FBC;
+  --netbar-fg: #4A326F;
+  --netbar-btn-bg: #F7F3FB;
+  --netbar-btn-fg: #513778;
+  --netbar-active-bg: #6D4DA6;
+  /* 与浅色统一：X 按钮透底的半透明灰，图标色不变 */
+  --netbar-close-hover-bg: rgba(0, 0, 0, .07);
+  --netbar-close-active-bg: rgba(0, 0, 0, .15);
+}
+[data-theme="lilac"] ::selection { background: #E9E5EF; color: var(--text); }
 
 /* ── 非颜色令牌（不随主题变） ───────────────────────────── */
 :root {
@@ -349,7 +426,7 @@ input { font: inherit; color: inherit; }
 .root-star .ico { width: 16px; height: 16px; }
 .root-star:hover { color: var(--text); background: var(--tb-hover); }
 .root-star:active { background: var(--tb-active); }
-/* 已收藏的实心星标淡一档：不另设颜色变量，用 opacity 相对自身变淡，四套主题自动适配；
+/* 已收藏的实心星标淡一档：不另设颜色变量，用 opacity 相对自身变淡，各套主题自动适配；
    hover 时恢复满不透明，保留交互反馈 */
 .root-star.is-fav { color: var(--text-2); opacity: .7; }
 .root-star.is-fav:hover { opacity: 1; }
@@ -409,9 +486,8 @@ input { font: inherit; color: inherit; }
 .tb-btn.is-off { color: var(--text-3); }
 /* 收起态图标 hover 也要变色：is-off 的特性与 :hover 相同且写在后面，会覆盖 hover 颜色，这里用更高特异性扳回 */
 .tb-btn.is-off:hover { color: var(--text); }
-.tb-btn.is-alert { color: var(--accent); background: var(--accent-soft); }
 /* 禁用态（没有活动标签时）：置灰、hover 不变色、不出背景、鼠标默认指针。
-   必须写在 is-off:hover 与 is-alert 之后并用 :disabled 提高特异性，才能盖住那两条的可交互反馈。 */
+   必须写在 is-off:hover 之后并用 :disabled 提高特异性，才能盖住那条的可交互反馈。 */
 .tb-btn:disabled { color: var(--text-3); cursor: default; }
 .tb-btn:disabled:hover { background: transparent; color: var(--text-3); }
 /* 右上角收藏星标比其它顶栏图标大 2px（通用 .ico 18px → 20px），让圆角尖角更清楚。
@@ -447,6 +523,8 @@ input { font: inherit; color: inherit; }
   width: 0;
   border-right-width: 0;   /* 边框本身占 1px，不去掉的话收起后仍留一条缝 */
 }
+/* 启动按存档恢复展开态时瞬时切换，不播 .18s 展开动画；运行期用户手动切换仍有过渡 */
+#sidebar.no-transition { transition: none; }
 
 #splitter {
   flex: 0 0 4px;
@@ -532,12 +610,22 @@ input { font: inherit; color: inherit; }
   line-height: calc(var(--row-h) - 8px);
   white-space: nowrap;
   cursor: default;
+  user-select: none;   /* 双击文件标题打开时不要触发浏览器选词高亮 */
   color: var(--text);
 }
-.tnode:hover { background: var(--hover); }
-.tnode.is-active { background: var(--accent-soft); color: var(--accent); }
-/* 单击选中但尚未打开：背景同活动行、文字保持常规色，一眼能分清「选中」与「正在读」 */
-.tnode.is-selected:not(.is-active) { background: var(--accent-soft); }
+/* 侧栏（左目录树 + 右大纲）hover / 当前打开行可由主题单独加深：
+   未定义 --side-* 时回退到通用令牌，浅色/深色/护眼绿/暖纸视觉零变化。
+   .is-selected 只是单击状态标记，不铺背景：鼠标移开即恢复，只有双击打开后的 .is-active 才留背景。 */
+.tnode:hover { background: var(--side-hover, var(--hover)); }
+.tnode.is-active { background: var(--side-active-bg, var(--accent-soft)); color: var(--side-active-fg, var(--accent)); }
+/* 目录行展开后保留选中态（边框 + 底色），与文件行分开处理：文件行的 .is-selected 仍只靠 hover 显色。
+   已有边框线区分，底色取比当前打开行（--side-active-bg）浅一档的 --side-hover，文字仍用 --side-active-fg。 */
+.tnode.is-dir.is-selected {
+  background: var(--side-hover, var(--hover));
+  color: var(--side-active-fg, var(--accent));
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 .tnode .tw { flex: 0 0 16px; display: inline-flex; justify-content: center; color: var(--text-3); }
 .tnode .tw svg { width: 12px; height: 12px; transition: transform .12s ease; }
 .tnode.is-open > .tw svg { transform: rotate(90deg); }
@@ -546,7 +634,7 @@ input { font: inherit; color: inherit; }
 .tnode .tpath { margin-left: auto; padding-left: 8px; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 
 /* 打不开的文件：灰显但仍可见（看得见 skill 的完整结构，点开会提示原因）。
-   用 --text-3 而非 opacity——四套主题都有这个变量，灰度随主题走，不会出现「深色下几乎看不见」。
+   用 --text-3 而非 opacity——各套主题都有这个变量，灰度随主题走，不会出现「深色下几乎看不见」。
    不用 not-allowed 光标：仍允许单击选中（选中态本身有意义），双击由 JS 拦并给 toast。 */
 .tnode.is-dim { color: var(--text-3); }
 .tnode.is-dim .tpath { color: var(--text-3); }
@@ -556,7 +644,7 @@ input { font: inherit; color: inherit; }
 .tree-empty-builtin { line-height: 1.8; }
 
 /* 加载态（tree.js 的 showLoading）：大目录扫描期间占住左树，避免「拖进去没反应」的错觉。
-   颜色全走主题令牌，四套主题自动跟随；文案只说「正在加载」，不提「扫描」——
+   颜色全走主题令牌，各套主题自动跟随；文案只说「正在加载」，不提「扫描」——
    后者会让人以为软件在翻自己的磁盘。 */
 .tree-loading {
   display: flex;
@@ -668,13 +756,22 @@ input { font: inherit; color: inherit; }
    （标签宽度由文字量出、多为小数，各边界相位不同 → 看着前几个细、后几个粗）；border 按设备像素统一取整。 */
 .tab + .tab { border-left-color: var(--tab-sep-hi); }
 .tab:hover { background: var(--hover); }
-.tab.is-active { background: var(--bg); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
+.tab.is-active { background: var(--bg); color: var(--text); position: relative; }
+/* 标签选中顶条：五套主题统一 3px ::before；各主题在 --tab-active-bar 定义同色相柔化渐变（烟紫取图标渐变） */
+.tab.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 3px;
+  background: var(--tab-active-bar, var(--accent));
+  pointer-events: none;
+}
 .tab .ttitle { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab.is-missing .ttitle { text-decoration: line-through; color: var(--text-3); }
 .tab .tclose {
   /* flex-basis 用 auto + 固定 width：18px 的点击热区照旧，但不再额外参与 flex 空间分配。
      原先的 `flex: 0 0 18px` 在 box-sizing:border-box 下会把 .ttitle 挤掉约 6px，
-     4 个中文字的标签名（如「关于轻瞄」）被截成「关于…」。 */
+     4 个中文字的标签名（如「关于我们」）被截成「关于…」。 */
   flex: 0 0 auto; width: 18px; height: 18px;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 4px; color: var(--text-3);
@@ -752,7 +849,7 @@ input { font: inherit; color: inherit; }
   transition: width 100ms linear;
 }
 
-/* 网络资源提示层：配色走 --netbar-* 令牌，四主题各自定义色系（浅色蓝 / 深色蓝 / 护眼绿 / 暖纸棕）。
+/* 网络资源提示层：配色走 --netbar-* 令牌，各主题各自定义色系（浅蓝蓝系 / 深色深蓝 / 护眼绿 / 暖纸棕 / 烟紫紫灰）。
    「加载本次 / 始终允许」按钮比提示条更浅的底、同色系字，边框同步 --netbar-border；
    hover 整颗按钮变边框色、active 更深一档，两态白字。错误条 .bar-err 不受影响 */
 #netbar {
@@ -781,7 +878,8 @@ input { font: inherit; color: inherit; }
   color: #fff;
 }
 /* 「不加载 / 关闭」跟搜索条关闭按钮同一套外观：X 图标靠最右、无边框，
-   hover 红、active 更深的红；原文案退到 title，不再占一个文字按钮的位置。 */
+   hover/active 背景透出提示条底色（浅色/烟紫用半透明灰，其余主题回退 --danger-soft），
+   X 图标本身仍为红（hover --hl-deletion / active --danger-strong）；原文案退到 title。 */
 #netbar .bar-btn[data-net="close"] {
   margin-left: auto;
   margin-right: -22px;        /* 与搜索条一致：在右内边距内再往右挪 22px */
@@ -794,8 +892,8 @@ input { font: inherit; color: inherit; }
   opacity: 1;
 }
 #netbar .bar-btn[data-net="close"] .ico { width: 16px; height: 16px; }
-#netbar .bar-btn[data-net="close"]:hover { background: var(--danger-soft); color: var(--hl-deletion); }
-#netbar .bar-btn[data-net="close"]:active { background: var(--danger-soft); color: var(--danger-strong); }
+#netbar .bar-btn[data-net="close"]:hover { background: var(--netbar-close-hover-bg, var(--danger-soft)); color: var(--hl-deletion); }
+#netbar .bar-btn[data-net="close"]:active { background: var(--netbar-close-active-bg, var(--danger-soft)); color: var(--danger-strong); }
 
 /* ── 阅读区 ─────────────────────────────────────────────── */
 #scroller { flex: 1 1 auto; min-width: 0; overflow: auto; background: var(--bg); }
@@ -899,7 +997,8 @@ input { font: inherit; color: inherit; }
   line-height: 1.6;
   scroll-margin-top: 16px;
 }
-#doc h1 { font-size: 1.75em; padding-bottom: .6em; border-bottom: 1px solid var(--border-strong); box-shadow: 0 3px 0 var(--border); }
+/* 一级标题下间距在原 .6em 基础上再 +10px，拉开标题分隔线与正文的距离 */
+#doc h1 { font-size: 1.75em; padding-bottom: .6em; margin-bottom: calc(.6em + 10px); border-bottom: 1px solid var(--border-strong); box-shadow: 0 3px 0 var(--border); }
 #doc h2 { font-size: 1.4em; padding-bottom: .5em; border-bottom: 1px solid var(--border); }
 #doc h3 { font-size: 1.18em; }
 #doc h4 { font-size: 1.05em; }
@@ -907,7 +1006,7 @@ input { font: inherit; color: inherit; }
 #doc > :first-child { margin-top: 0; }
 
 #doc p { margin: .8em 0; }
-#doc a { color: var(--accent); text-decoration: none; }
+#doc a { color: var(--link-fg, var(--accent)); text-decoration: none; }
 #doc a:hover { text-decoration: underline; }
 #doc hr { border: none; border-top: 1px solid var(--border); margin: 1.6em 0; }
 
@@ -1227,7 +1326,7 @@ mark.is-current { outline: 2px solid var(--accent); }
   text-align: center;
 }
 #empty .empty-title { font-size: 22px; font-weight: 600; }
-#empty .empty-sub { color: var(--text-2); line-height: 1.8; }
+#empty .empty-sub { color: var(--text-2); font-size: 16px; line-height: 1.8; }
 #empty .empty-hint { color: var(--text-3); font-size: 14px; line-height: 2; }
 
 /* 拖入时整个窗口边框高亮（PRD 4.13）——用内描边，不占布局、不挤动内容 */
@@ -1247,6 +1346,8 @@ body.is-dragover::after {
   color: #fff;
 }
 .btn-primary:hover { filter: brightness(1.08); }
+/* 烟紫空状态「打开文件」大按钮：与应用图标同款渐变，弹窗确认按钮不受影响 */
+[data-theme="lilac"] #empty .btn-primary { background: var(--icon-grad); }
 .recent { width: min(600px, 100%); margin-top: 20px; text-align: left; }
 .recent-head { display: flex; align-items: center; justify-content: space-between; color: var(--text-2); font-size: 14px; margin-bottom: 8px; padding: 0 0 10px 10px; border-bottom: 1px solid var(--border); }  /* 标题与文档标题左对齐；下方淡灰分隔线把标题区与文件列表分开（--border 比 --border-strong 淡一档） */
 .recent-clear { color: var(--text-3); font-size: 12px; padding: 3px 6px; border-radius: 4px; }
@@ -1396,7 +1497,7 @@ body.is-dragover::after {
 .font-select-trigger:hover { border-color: var(--accent); }
 .font-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .font-select-arrow { color: var(--text-3); font-size: 18px; line-height: 20px;}
-/* 弹出层：细线 + 阴影，与设置弹层 .panel 同边框同阴影，四主题自动跟随 */
+/* 弹出层：细线 + 阴影，与设置弹层 .panel 同边框同阴影，各主题自动跟随 */
 .font-menu {
   position: absolute; top: calc(100% + 4px); left: 0; z-index: 60;
   min-width: 168px; padding: 4px;
@@ -1616,7 +1717,7 @@ body.is-dragover::after {
 }
 @keyframes view-spin { to { transform: rotate(360deg); } }
 /* 棋盘格衬底：png / webp 的透明区在纯色底上看不出边界，透明图等于「缺了一块」。
-   格子颜色取自主题变量（见下方 --border 与 --surface 的混色），四套主题各自协调，不硬编码灰度。 */
+   格子颜色取自主题变量（见下方 --border 与 --surface 的混色），各套主题各自协调，不硬编码灰度。 */
 .iv-stage {
   position: absolute;
   inset: 0;
@@ -1628,7 +1729,7 @@ body.is-dragover::after {
   /* 棋盘格：格子颜色取 --border 往底色 --surface 混一半（弱化 50%）。
      原先用满强度的 --border 画格，格子比图片内容还抢眼；
      但不能弱化过头——棋盘格的作用是标示透明区，弱到看不见，透明图会被误认成纯色底。
-     四套主题各自协调，不硬编码灰度。
+     各套主题各自协调，不硬编码灰度。
      color-mix 必须直接写在声明里：若改走自定义属性再 var() 引入，替换发生在计算阶段，
      不认 color-mix 的旧内核会把整条声明判为无效、棋盘格直接消失，而不是退回上一条兜底。 */
   background-image:
@@ -1717,7 +1818,7 @@ body.is-dragover::after {
   cursor: pointer;
 }
 /* hover：底色换成主题强调浅色 + 描边提到实色强调色。
-   之前只换 --hover（四套主题里都贴着 --surface-2），几乎看不出反应。 */
+   之前只换 --hover（各套主题里都贴着 --surface-2），几乎看不出反应。 */
 .iv-bar button:hover {
   background: var(--accent-soft);
   border-color: var(--accent);
@@ -2076,6 +2177,9 @@ body.is-dragover::after {
 .pv-text.selecting .endOfContent { top: 0; }
 .pv-text span[role='img'] { user-select: none; cursor: default; }
 .pv-text ::selection {
+  /* 文字层字形透明、靠 canvas 显示；必须压住 [data-theme="lilac"] ::selection 的
+     color: var(--text)，否则选中时文字层与 canvas 字形错位叠加出重影 */
+  color: transparent;
   background: rgba(0, 0, 255, .25);
   background: color-mix(in srgb, AccentColor, transparent 75%);
 }
@@ -2315,10 +2419,10 @@ body.is-dragover::after {
 .mm-link {
   fill: none;
   stroke: var(--mm-link);
-  stroke-opacity: .42;
-  stroke-width: 1.6;
+  stroke-opacity: .55;
+  stroke-width: 2.4;
 }
-[data-theme="dark"] .mm-link { stroke-opacity: .55; }
+[data-theme="dark"] .mm-link { stroke-opacity: .68; }
 .mm-nodes { position: absolute; left: 0; top: 0; }
 .mm-node {
   position: absolute;
@@ -2509,7 +2613,7 @@ body.is-dragover::after {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-corner { background: transparent; }  /* 横竖滚动条交叉角，去掉默认白块 */
 /* PDF 查看器底色比页面白底深一档：全局滑块色 --border-strong 压在 --pdf-bg 上只差几级，肉眼几乎看不见。
-   在 PDF 滚动区单独提一档到 --text-3（悬停 --text-2），四套主题各自协调、不硬编码灰度。
+   在 PDF 滚动区单独提一档到 --text-3（悬停 --text-2），各套主题各自协调、不硬编码灰度。
    只改 background-color 不写 background 简写——简写会把全局的 background-clip: padding-box 重置回 border-box，滑块会变胖一圈。 */
 .pv-scroll::-webkit-scrollbar-thumb { background-color: var(--text-3); }
 .pv-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--text-2); }
@@ -2595,11 +2699,11 @@ body.is-dragover::after {
   white-space: nowrap;
   border-left: 2px solid transparent;
 }
-#outline .oitem:hover { background: var(--hover); color: var(--text); }
+#outline .oitem:hover { background: var(--side-hover, var(--hover)); color: var(--text); }
 #outline .oitem.is-active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-left-color: var(--accent);
+  color: var(--side-active-fg, var(--accent));
+  background: var(--side-active-bg, var(--accent-soft));
+  border-left-color: var(--side-active-fg, var(--accent));
 }
 .tb-btn:disabled { opacity: .4; cursor: default; }
 .tb-btn:disabled:hover { background: none; }

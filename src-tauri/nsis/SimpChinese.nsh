@@ -1,6 +1,7 @@
 ; 安装界面显示名只改这里的 NSIS 内置字符串，不改 tauri.conf.json 的 productName。
-; productName 仍是 QingmiaoReader：安装目录、卸载登记、开始菜单快捷方式、安装包文件名、
-; 文件关联 ProgID 都依赖它；改它会让老用户升级被当成新装，数据与卸载项也对不上。
+; productName 保持 QingmiaoReader：安装目录、卸载登记、开始菜单快捷方式、安装包文件名
+; 与 exe 版本资源都依赖它，改成中文会连安装包名一起变，且不好做英文版。
+; 「打开方式」里的中文显示名由 installer-hooks.nsh 写入的 FriendlyAppName 承担。
 ; ^Name / ^NameDA 是 NSIS 内置字符串，标题栏 "$(^Name) 安装"、欢迎页 / 许可证页 / 完成页
 ; 的 "$(^NameDA)" 都取它们的值；本文件在 MUI_LANGUAGE 之后 include，所以覆盖会生效。
 LangString ^Name ${LANG_SIMPCHINESE} "轻瞄阅读器"

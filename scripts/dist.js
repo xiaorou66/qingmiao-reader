@@ -193,7 +193,8 @@ function verifyArtifacts(files, version) {
   // 钩子宏体写在源文件里，installer.nsi 只有 !include 引用；断言必须读源文件本体。
   const hookPath = path.join(ROOT, 'src-tauri/nsis/installer-hooks.nsh');
   const hookText = fs.existsSync(hookPath) ? fs.readFileSync(hookPath, 'utf8') : null;
-  // 安装界面显示名在自定义语言文件里覆盖 NSIS 内置 ^Name / ^NameDA，productName 保持不变。
+  // 安装界面显示名在自定义语言文件里覆盖 NSIS 内置 ^Name / ^NameDA；
+  // productName 保持 QingmiaoReader（安装包名 / 安装目录 / 卸载登记的身份锚），「打开方式」显示名由 FriendlyAppName 承担。
   const langPath = path.join(ROOT, 'src-tauri/nsis/SimpChinese.nsh');
   const langText = fs.existsSync(langPath) ? fs.readFileSync(langPath, 'utf8') : null;
 
@@ -202,9 +203,11 @@ function verifyArtifacts(files, version) {
   const noticesText = fs.existsSync(noticesPath) ? fs.readFileSync(noticesPath, 'utf8') : null;
 
   let resources = null;
+  let productName = null;
   let acceleratorKeys = null;
   try {
     const conf = JSON.parse(fs.readFileSync(path.join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
+    productName = conf.productName || null;
     resources = (conf.bundle && conf.bundle.resources) || [];
     const dev = JSON.parse(fs.readFileSync(path.join(ROOT, 'src-tauri/tauri.dev.conf.json'), 'utf8'));
     const win = (c) => (c.app && c.app.windows && c.app.windows[0]) || {};
@@ -231,7 +234,7 @@ function verifyArtifacts(files, version) {
 
   const { errors, warnings, notes } = checkArtifacts({
     version, files, sizeMB, fileVersion, nsiText, hookText, langText, noticesText, resources,
-    cssText, acceleratorKeys, uiEntries, filetypeIcons,
+    productName, cssText, acceleratorKeys, uiEntries, filetypeIcons,
   });
 
   for (const n of notes) console.log(`[dist] ${n}`);

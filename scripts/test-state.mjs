@@ -259,7 +259,7 @@ eq(s.settings.treeWidth, DEFAULT_SETTINGS.treeWidth, '宽度非数字回退默�
 s = await load({ version: CONFIG_VERSION, settings: { net: 'always' } });
 eq(s.settings.net, DEFAULT_SETTINGS.net, '未知网络策略回退 block');
 s = await load({ version: CONFIG_VERSION, settings: { treeCollapsed: 'yes' } });
-eq(s.settings.treeCollapsed, false, '非布尔的折叠标记回退 false');
+eq(s.settings.treeCollapsed, DEFAULT_SETTINGS.treeCollapsed, '非布尔的折叠标记回退默认（true）');
 
 // 标签数量超上限：只留前 20 个，否则打开一个 40 标签的存档就再也关不回合规状态
 const manyTabs = Array.from({ length: 40 }, (_, i) => ({ path: `C:/n/${i}.md`, title: `${i}.md` }));

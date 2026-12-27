@@ -59,7 +59,7 @@ function normAlias(raw, normPath, maxWidth = FAV_ALIAS_MAX) {
 export const TAB_LIMIT = 20;
 /** 主题 id 白名单。与 theme.js 的 THEMES 必须一致——theme.js 反过来依赖本模块，
  *  这里导入会成环，所以只放 id；test:state 有一条断言核对两边（见 3.x）。 */
-export const THEME_IDS = ['light', 'dark', 'green', 'paper'];
+export const THEME_IDS = ['lilac', 'dark', 'light', 'green', 'paper'];
 /**
  * 档位 [值, 面板文案] 的唯一事实源：读档校验与设置面板的按钮都从这里取。
  * 以前两边各写一份，改档位时漏一处不会报错，只会「按钮不亮 / 静默回退默认值」。
@@ -127,12 +127,12 @@ export function clearNetAllowed(path) {
 }
 
 export const DEFAULT_SETTINGS = {
-  theme: 'light',
+  theme: 'lilac',
   fontSize: 14,        // 14 / 16 / 18 / 20（默认 14）
   lineHeight: 2,       // 正文行高：1.8 / 2 / 2.2（默认 2）
   docFont: DEFAULT_DOC_FONT,  // 正文优先字体 id：msyh / deng / simsun / lxgw / source
   treeWidth: 268,      // 200–420
-  treeCollapsed: false,
+  treeCollapsed: true, // 首次启动收起目录栏；打开文件/文件夹时自动展开，之后按存档恢复
   outline: false,      // 大纲属 P1，这里只留位
   net: 'block',        // block 默认不加载 / ask 每次询问 / allow 始终允许
 };
@@ -167,6 +167,7 @@ export const hooks = {
   onActiveChanged: null,
   onRootChange: null,
   onRootCleared: null,   // 切到内置页时清空左树与路径框
+  onFileOpened: null,    // 用户成功打开文件时通知目录栏同步展开
 };
 
 /* ── 持久化：state.json ─────────────────────────────────── */

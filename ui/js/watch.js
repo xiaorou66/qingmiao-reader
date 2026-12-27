@@ -3,7 +3,7 @@
 // 后端用 notify 监听**父目录**（非递归），事件按已打开标签的路径过滤后
 // 以 `file-changed` 推给前端。这里做两件事：
 //   1. 300ms 防抖后触发重读 —— 编辑器一次保存常产生多个事件；
-//   2. 注册失败（后端 events_enabled=false）时提示「自动刷新不可用」并高亮刷新按钮。
+//   2. 注册失败（后端 events_enabled=false）时提示「自动刷新不可用」（一次性 toast + 按钮 title）。
 //
 // 只对已打开标签的文件有反应，不监听整个目录（DEV 7.3）。
 // 这一层会漏（原子写入、同步盘、句柄失效），前两层仍然兜底。
@@ -28,7 +28,7 @@ export const stats = { events: 0, flushes: 0 };
 function markDegraded(why) {
   const btn = $('#btn-refresh');
   if (btn) {
-    btn.classList.add('is-alert');
+    btn.dataset.degraded = '1';
     syncRefreshBtn();   // title 交给统一入口：无文档 / 内置页时不能被降级提示盖掉
   }
   if (!degraded) {

@@ -9,8 +9,9 @@ import { fontStack, fontName, isDocFont, DOC_FONTS } from './fonts.js';
 
 /** sw 是主题面板色块预览用的三个代表色（背景 / 面板 / 强调色）。 */
 export const THEMES = [
-  { id: 'light', name: '浅色', sw: ['#FFFFFF', '#F7F8FA', '#2F6FED'] },
+  { id: 'lilac', name: '烟紫', sw: ['#FFFFFF', '#F7F8FA', '#8565BC'] },
   { id: 'dark', name: '深色', sw: ['#1B1E23', '#202429', '#6C9BFF'] },
+  { id: 'light', name: '浅蓝', sw: ['#FFFFFF', '#F7F8FA', '#2F6FED'] },
   { id: 'green', name: '护眼绿', sw: ['#EAF2E8', '#E2ECE0', '#2F7A4F'] },
   { id: 'paper', name: '暖纸', sw: ['#F7F1E3', '#F1E9D7', '#9A5B1E'] },
 ];

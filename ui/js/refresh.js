@@ -26,7 +26,7 @@ function notify() {
 /**
  * 同步顶栏刷新按钮的可用性：只有没有活动标签时才置灰禁用。
  * 内置帮助页的正文是随包 md，改完 md 后按 F5 / 点刷新即可重读，所以同样可用（见 doRefresh）。
- * 与 watch.js 的降级提示（.is-alert）共存：降级只影响普通文件的提示文案，不改变可用性。
+ * 与 watch.js 的降级提示共存：降级只改 title 文案，不做常亮高亮，也不改变可用性。
  */
 export function syncRefreshBtn() {
   const btn = $('#btn-refresh');
@@ -40,7 +40,7 @@ export function syncRefreshBtn() {
     ? '请先打开一份文件'
     : (builtin
       ? '刷新当前页面（F5）'
-      : (btn.classList.contains('is-alert') ? '自动刷新不可用，请按 F5 手动刷新' : '刷新当前文件（F5）'));
+      : (btn.dataset.degraded === '1' ? '自动刷新不可用，请按 F5 手动刷新' : '刷新当前文件（F5）'));
 }
 
 /**

@@ -247,7 +247,10 @@ LangString ^FontSize 0 "10"
 
   ; 3) 兜底：未列入上述类别的新类型被交给轻瞄时，Windows 把默认程序记在按 exe 共用的
   ;    Applications\qingmiaoreader.exe 上，该键没有 DefaultIcon；这里给它一张通用文件图标。
+  ;    同时写 FriendlyAppName：Win11「打开方式」/「默认应用」界面优先读它作为应用显示名，
+  ;    优先级高于 exe 版本资源的 FileDescription，双保险避免显示英文名。
   WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe\DefaultIcon" "" "$INSTDIR\icons\filetype\fallback.ico,0"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe" "FriendlyAppName" "轻瞄阅读器"
 
   ; 4) 类别图标补给 <ext>_auto_file（Win11 右键菜单不枚举 OpenWithProgids，用户只能选到裸 exe，
   ;    这条是主路径）。已知扩展名逐个处理，两个 hive 都读：per-machine 安装写 HKLM，auto_file 常在 HKCU。
@@ -518,5 +521,13 @@ LangString ^FontSize 0 "10"
   !insertmacro QM_AUTOFILE_CLEAN pdf pdf
   !insertmacro QM_AUTOFILE_CLEAN xmind mindmap
   !insertmacro QM_AUTOFILE_CLEAN mm mindmap
+
+  ; 只删本安装写的 FriendlyAppName（值完全一致才删），不影响其它程序写的值。
+  ClearErrors
+  ReadRegStr $R5 SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe" "FriendlyAppName"
+  ${If} $R5 == "轻瞄阅读器"
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe" "FriendlyAppName"
+  ${EndIf}
+  ClearErrors
 
 !macroend

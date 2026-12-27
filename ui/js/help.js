@@ -1,4 +1,4 @@
-// 内置帮助页（关于轻瞄 / 帮助中心 / 更新日志 / 免责声明）。
+// 内置帮助页（关于我们 / 帮助中心 / 更新日志 / 免责声明）。
 // 正文是随包的 md 文件（src-tauri/resources/help/*.md），不再嵌在 JS 字符串里：
 // 改内容只改 md，发版时随 bundle.resources 一起带走；渲染走与普通文档完全相同的管线。
 // 标签 path 使用 BUILTIN_PREFIX 保留前缀，不对应真实文件；真实目录由后端 help_dir 给出，
@@ -22,7 +22,7 @@ function fillVars(text) {
 }
 
 export const HELP_PAGES = [
-  { key: 'about', path: P + 'about', title: '关于轻瞄', file: 'about.md' },
+  { key: 'about', path: P + 'about', title: '关于我们', file: 'about.md' },
   { key: 'guide', path: P + 'guide', title: '帮助中心', file: 'guide.md' },
   { key: 'release', path: P + 'release', title: '更新日志', file: 'release.md' },
   { key: 'disclaimer', path: P + 'disclaimer', title: '免责声明', file: 'disclaimer.md' },

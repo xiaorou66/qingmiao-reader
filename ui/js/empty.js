@@ -64,7 +64,7 @@ export function renderEmpty() {
     `<div class="empty-title">轻瞄阅读器</div>` +
     `<div class="empty-sub">轻瞄一眼，只看不写...</div>` +
     `<button class="btn-primary" data-act="open-file">打开文件</button>` +
-    `<div class="empty-hint">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频<br>支持查看 md / pdf / py / js / json / html / txt / png / jpg / webp / svg / mp4 / mp3 / xmind / mm 等格式文件</div>`;
+    `<div class="empty-hint">轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频<br>支持 md、pdf、xmind、py、js、ts、sh、json、yaml、html、txt、png、jpg、webp、svg、mp4、mp3 等格式</div>`;
 
   if (state.recent.length) {
     html +=

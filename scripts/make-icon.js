@@ -2,8 +2,10 @@
 // 纯 Node 实现，无第三方依赖：先画 RGBA 像素 → PNG / BMP → 包成 ICO。
 // 用法：node scripts/make-icon.js
 //
-// 设计：深蓝 → 青绿竖向渐变底（冷色，贴合 Markdown 的工具属性），
-// 一只下移的眼睛（呼应"轻瞄"），眼睛上方一条比背景更深的眉毛弧线。
+// 设计：柔和紫 → 灰调藕粉渐变底（主紫约 80% + 右下角约 20% 柔粉高光，
+// 比例参照 WorkBuddy 图标），圆角弧度 19.8% 与 WorkBuddy 一致；
+// 一只下移的眼睛（呼应"轻瞄"），瞳孔与高光按 30° 斜对角（呼应 WorkBuddy 斜眼），
+// 眼睛上方一条深紫眉毛弧线，两端收为清晰尖梢（无 alpha 羽化）。
 //
 // 尺寸：icon.ico 内含 16/24/32/48/64/128/256 七档，**全部为 32bpp BMP 条目**。
 //   不用 PNG 条目的原因：① makensis（NSIS）对 PNG-in-ICO 支持不稳，设为安装器
@@ -35,9 +37,18 @@ function roundedRectDist(x, y, cx, cy, half, radius) {
   return Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(dx, dy), 0) - radius;
 }
 
-function ellipseDist(x, y, cx, cy, rx, ry) {
-  const nx = (x - cx) / rx;
-  const ny = (y - cy) / ry;
+function ellipseDist(x, y, cx, cy, rx, ry, angle = 0) {
+  let dx = x - cx;
+  let dy = y - cy;
+  if (angle) {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const tx = c * dx - s * dy;
+    dy = s * dx + c * dy;
+    dx = tx;
+  }
+  const nx = dx / rx;
+  const ny = dy / ry;
   return (Math.sqrt(nx * nx + ny * ny) - 1) * Math.min(rx, ry);
 }
 
@@ -53,17 +64,22 @@ function hex(c) {
 }
 
 // ── 设计参数（256 设计空间） ─────────────────────────────────
-const BG_TOP = hex('#0A2350'); // 深蓝
-const BG_BOTTOM = hex('#0E9488'); // 青绿
+const BG_TOP = hex('#A38AD4'); // 主紫（占约 80%）
+const BG_BOTTOM = hex('#AE92CE'); // 竖向轻过渡
+const BG_GLOW = hex('#DFA9CB'); // 右下角柔粉高光（占约 20%）
 const WHITE = [1, 1, 1];
-const PUPIL = hex('#06182E');
-const BROW = hex('#020A16'); // 比同高度背景更深的藏青
+const PUPIL = hex('#332048');
+const BROW = hex('#241435');
 
+const PAD = 12; // 原设计留白：内容位于 256 画布的 [12, 244]，尺寸 232
+const CONTENT = BASE - PAD * 2; // 232，等比放大到满 256 画布，托盘显示不留透明边
+const CORNER_RADIUS = 46; // 232 方形宽度的 19.8%，与 WorkBuddy 圆角一致
 const EYE = { cx: 128, cy: 150, rx: 80, ry: 50 };
-const PUPIL_SHAPE = { rx: 31, ry: 43 };
-const HILITE = { cx: 145, cy: 130, r: 12 };
-// 眉毛：与眼睛同心的椭圆环上段，中间厚两端收细
-const BROW_ARC = { Rx: 96, Ry: 84, thick: 18, aMax: (64 * Math.PI) / 180, fade: (10 * Math.PI) / 180 };
+const TILT = (30 * Math.PI) / 180; // 与 WorkBuddy 眼睛一致的斜对角角度
+const PUPIL_SHAPE = { rx: 25, ry: 44, angle: TILT };
+const HILITE = { cx: 145, cy: 130, r: 12 }; // 圆形高光，保留原月牙缺口
+// 眉毛：与眼睛同心的椭圆环上段，中间厚两端收成清晰尖梢（不做 alpha 羽化）
+const BROW_ARC = { Rx: 96, Ry: 84, thick: 18, aMax: (64 * Math.PI) / 180 };
 
 // sc：256 空间的距离 → 输出像素的换算系数（= S / 256）
 function browAlpha(x, y, sc) {
@@ -71,33 +87,39 @@ function browAlpha(x, y, sc) {
   const ny = (y - EYE.cy) / BROW_ARC.Ry;
   // 距"正上方"的角度；只保留上段
   const a = Math.abs(Math.atan2(ny, nx) + Math.PI / 2);
-  if (a > BROW_ARC.aMax + BROW_ARC.fade) return 0;
-  const endMask = clamp01((BROW_ARC.aMax + BROW_ARC.fade - a) / BROW_ARC.fade);
-  const taper = 0.35 + 0.65 * Math.cos(Math.min(a / BROW_ARC.aMax, 1) * (Math.PI / 2));
+  if (a > BROW_ARC.aMax) return 0;
+  const taper = Math.pow(Math.cos(Math.min(a / BROW_ARC.aMax, 1) * (Math.PI / 2)), 0.55);
   const thick = BROW_ARC.thick * taper;
   // 到椭圆环的近似像素距离：隐函数值 / 梯度模长
   const grad = Math.hypot((2 * nx) / BROW_ARC.Rx, (2 * ny) / BROW_ARC.Ry);
   if (grad < 1e-6) return 0;
   const dist = (nx * nx + ny * ny - 1) / grad;
-  return cover((Math.abs(dist) - thick / 2) * sc) * endMask;
+  return cover((Math.abs(dist) - thick / 2) * sc);
 }
 
-// 渲染 S×S 的 RGBA 像素（自上而下）。S = 256 时与旧版单尺寸图标逐像素一致。
+// 渲染 S×S 的 RGBA 像素（自上而下）。每档尺寸直接由 SDF 渲染，不做缩放，保证小尺寸边沿清晰。
+// 内容（232×232）等比映射至满 S×S 画布，无透明留白，与 WorkBuddy 托盘显示尺寸一致。
 function render(S) {
-  const k = BASE / S; // 输出 1 像素 = 设计空间多少单位
-  const sc = S / BASE; // 设计空间 1 单位 = 输出多少像素
+  const k = CONTENT / S; // 输出 1 像素 = 设计空间多少单位
+  const sc = S / CONTENT; // 设计空间 1 单位 = 输出多少像素
   const px = new Uint8Array(S * S * 4);
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
       const c = [0, 0, 0, 0];
-      const fx = (x + 0.5) * k;
-      const fy = (y + 0.5) * k;
+      const fx = PAD + (x + 0.5) * k;
+      const fy = PAD + (y + 0.5) * k;
 
-      // 底：圆角方块 + 深蓝→青绿竖向渐变
-      const bg = cover(roundedRectDist(fx, fy, BASE / 2, BASE / 2, 116, 52) * sc);
+      // 底：圆角方块 + 主紫竖向轻过渡 + 右下角柔粉高光
+      const bg = cover(roundedRectDist(fx, fy, BASE / 2, BASE / 2, 116, CORNER_RADIUS) * sc);
       if (bg > 0) {
-        const t = fy / BASE;
-        blend(c, [0, 1, 2].map((i) => BG_TOP[i] + (BG_BOTTOM[i] - BG_TOP[i]) * t), bg);
+        const t = clamp01((fy - PAD) / CONTENT);
+        const gx = (fx - PAD) / CONTENT;
+        const gy = (fy - PAD) / CONTENT;
+        const g = Math.exp(-(Math.pow(gx - 0.78, 2) + Math.pow(gy - 0.84, 2)) / (0.34 * 0.34));
+        blend(c, [0, 1, 2].map((i) => {
+          const base = BG_TOP[i] + (BG_BOTTOM[i] - BG_TOP[i]) * t;
+          return base + (BG_GLOW[i] - BG_BOTTOM[i]) * g;
+        }), bg);
       }
 
       // 眉毛
@@ -106,10 +128,10 @@ function render(S) {
       // 眼白
       blend(c, WHITE, cover(ellipseDist(fx, fy, EYE.cx, EYE.cy, EYE.rx, EYE.ry) * sc));
 
-      // 瞳孔
-      blend(c, PUPIL, cover(ellipseDist(fx, fy, EYE.cx, EYE.cy, PUPIL_SHAPE.rx, PUPIL_SHAPE.ry) * sc));
+      // 瞳孔（斜对角）
+      blend(c, PUPIL, cover(ellipseDist(fx, fy, EYE.cx, EYE.cy, PUPIL_SHAPE.rx, PUPIL_SHAPE.ry, PUPIL_SHAPE.angle) * sc));
 
-      // 高光
+      // 高光（圆形，形成月牙缺口）
       blend(c, WHITE, cover(ellipseDist(fx, fy, HILITE.cx, HILITE.cy, HILITE.r, HILITE.r) * sc));
 
       const o = (y * S + x) * 4;
@@ -226,7 +248,15 @@ const entries = SIZES.map((size) => ({ size, data: toDib(pixelsAt(size), size) }
 const icoBuf = toIco(entries);
 fs.writeFileSync(path.join(OUT_DIR, 'icon.ico'), icoBuf);
 
+// 各档尺寸独立 PNG（同样由 SDF 直接渲染，不缩放；输出到 .tmp 便于查看与选用）
+const PNG_DIR = path.resolve(__dirname, '..', '.tmp', 'icon_sizes');
+fs.mkdirSync(PNG_DIR, { recursive: true });
+SIZES.forEach((size) => {
+  fs.writeFileSync(path.join(PNG_DIR, `icon_${size}.png`), toPng(pixelsAt(size), size));
+});
+
 const detail = entries.map((e) => `${e.size}px:${e.data.length}B`).join(' ');
 console.log(`[icon] icon.png ${pngBuf.length} 字节（256×256）`);
 console.log(`[icon] icon.ico ${icoBuf.length} 字节（${SIZES.length} 档 BMP）→ ${detail}`);
+console.log(`[icon] 各尺寸 PNG → ${PNG_DIR}`);
 console.log(`[icon] 输出目录 ${OUT_DIR}`);

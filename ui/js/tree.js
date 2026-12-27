@@ -26,6 +26,9 @@ let rafPending = false;
 let focusIdx = -1;
 /** 鼠标单击选中的文件（双击才打开）；与「正在读的活动文档」是两回事。 */
 let selectedPath = null;
+/** 当前展开的最内层目录 key（相对 root，与 data-dir 同格式）；单选，折叠即清空。
+ *  与文件行的 is-selected（纯状态标记、靠 hover 显色）分开处理：目录行要留边框 + 底色。 */
+let selectedDirKey = null;
 
 /**
  * 文件夹展开状态：默认全折叠，只有用户点开过 / 当前文件所在的目录才展开。
@@ -113,6 +116,7 @@ export async function loadFolder(rawRoot) {
     // 保留上一个根（或上次进这个根时）的展开态，会让「为什么这个文件夹是展开的」无法预期。
     // 之后 openFolder 会按需重新展开当前文档所在的链（revealActivePath / revealFirstEntry）。
     expanded.clear();
+    selectedDirKey = null;
   }
   state.entries = (resp.entries || []).map((e) => ({ ...e, path: toFwdPath(e.path) }));
   state.skippedDirs = resp.skipped_dirs || 0;
@@ -282,6 +286,7 @@ function paintWindow(box) {
   rowsEl.innerHTML = flatRows.slice(start, end).map(rowHtml).join('');
   highlightActive();
   syncSelected();
+  syncSelectedDir();
 }
 
 export function renderStat() {
@@ -409,6 +414,7 @@ export function renderTree() {
   renderStat();
   highlightActive();
   syncSelected();
+  syncSelectedDir();
 }
 
 /**
@@ -471,12 +477,30 @@ export function highlightActive() {
   }
 }
 
-/** 同步单击选中态：只管 is-selected，不碰 is-active（后者由活动文档决定）。 */
+/** 同步单击选中态：只管 is-selected（纯状态标记，不铺背景），不碰 is-active（后者由活动文档决定）。 */
 function syncSelected() {
   const box = $('#tree');
   if (!box) return;
   for (const n of box.querySelectorAll('[data-file]')) {
     n.classList.toggle('is-selected', !!selectedPath && samePath(n.dataset.file, selectedPath));
+  }
+}
+
+/** 文件所在的最内层目录 key（相对 root，与 data-dir 同格式）；根级文件返回 null。 */
+function parentDirKey(filePath) {
+  const e = state.entries.find((x) => x.path === filePath);
+  if (!e || !e.rel) return null;
+  const i = e.rel.lastIndexOf('/');
+  return i >= 0 ? e.rel.slice(0, i) : null;
+}
+
+/** 同步目录选中态：仅「当前展开的最内层目录」带 is-selected（边框 + 底色），单选。
+ *  与文件行的 is-selected 分开：文件行不铺持久背景，目录行展开后移开鼠标仍保留。 */
+function syncSelectedDir() {
+  const box = $('#tree');
+  if (!box) return;
+  for (const n of box.querySelectorAll('[data-dir]')) {
+    n.classList.toggle('is-selected', !!selectedDirKey && n.dataset.dir === selectedDirKey);
   }
 }
 
@@ -513,19 +537,27 @@ function focusRow(i) {
 
   const el = box.querySelector(`[data-idx="${idx}"]`);
   if (!el) return;
-  for (const n of box.querySelectorAll('.tnode.is-focus')) n.classList.remove('is-focus');
+  clearFocusRing();
   el.classList.add('is-focus');
   try { el.focus({ preventScroll: true }); } catch { el.focus(); }
 }
 
-/** 展开 / 折叠某个目录并保持键盘焦点停在它身上（重渲染后按下标找回）。 */
-function toggleDir(key, open) {
+function clearFocusRing() {
+  const box = $('#tree');
+  if (box) for (const n of box.querySelectorAll('.tnode.is-focus')) n.classList.remove('is-focus');
+}
+
+/** 展开 / 折叠某个目录。withFocus=true 时（键盘导航）保持焦点停在它身上；
+ *  鼠标点击传 false，由目录选中态的 is-selected 表达边框 + 底色，不混用键盘焦点框。 */
+function toggleDir(key, open, withFocus = true) {
   const k = expKey(key);
   if (open) expanded.add(k);
   else expanded.delete(k);
   renderTree();
-  const idx = flatRows.findIndex((r) => r.type === 'dir' && r.key === key);
-  if (idx >= 0) focusRow(idx);
+  if (withFocus) {
+    const idx = flatRows.findIndex((r) => r.type === 'dir' && r.key === key);
+    if (idx >= 0) focusRow(idx);
+  }
 }
 
 function onTreeKey(e) {
@@ -542,13 +574,17 @@ function onTreeKey(e) {
     if (!r) return;
     e.preventDefault();
     // 目录：展开；已展开（或文件）：下移一行
-    if (r.type === 'dir' && !r.open) toggleDir(r.key, true);
-    else focusRow(cur + 1);
+    if (r.type === 'dir' && !r.open) {
+      selectedDirKey = r.key;
+      toggleDir(r.key, true);
+    } else focusRow(cur + 1);
   } else if (e.key === 'ArrowLeft') {
     if (!r) return;
     e.preventDefault();
-    if (r.type === 'dir' && r.open) toggleDir(r.key, false);
-    else {
+    if (r.type === 'dir' && r.open) {
+      selectedDirKey = null;
+      toggleDir(r.key, false);
+    } else {
       // 文件 / 已折叠目录：跳到它的父目录行（往上找第一个层级更浅的目录）
       let i = cur - 1;
       while (i >= 0 && !(flatRows[i].type === 'dir' && flatRows[i].depth < r.depth)) i -= 1;
@@ -557,9 +593,13 @@ function onTreeKey(e) {
   } else if (e.key === 'Enter' || e.key === ' ') {
     if (!r) return;
     e.preventDefault();
-    if (r.type === 'dir') toggleDir(r.key, !r.open);
-    else {
+    if (r.type === 'dir') {
+      const willOpen = !r.open;
+      selectedDirKey = willOpen ? r.key : null;
+      toggleDir(r.key, willOpen);
+    } else {
       selectedPath = r.path;
+      selectedDirKey = parentDirKey(r.path);
       if (!openOrWarn(r.path)) return;
       openTab(r.path);
     }
@@ -573,11 +613,19 @@ export function applyTreeWidth() {
   if (sb) sb.style.setProperty('--tree-w', state.settings.treeWidth + 'px');
 }
 
-export function setCollapsed(v) {
+export function setCollapsed(v, instant = false) {
   state.settings.treeCollapsed = !!v;
   const sb = $('#sidebar');
   const btn = $('#btn-tree');
-  if (sb) sb.classList.toggle('is-collapsed', state.settings.treeCollapsed);
+  if (sb) {
+    // instant 仅用于启动按存档恢复：首帧 HTML 预置收起，存档若为展开则禁过渡瞬时切到展开
+    if (instant) sb.classList.add('no-transition');
+    sb.classList.toggle('is-collapsed', state.settings.treeCollapsed);
+    if (instant) {
+      void sb.offsetWidth;   // 强制同步布局，让无过渡状态先落地
+      sb.classList.remove('no-transition');
+    }
+  }
   if (btn) {
     btn.classList.toggle('is-off', state.settings.treeCollapsed);
     btn.title = state.settings.treeCollapsed
@@ -647,13 +695,22 @@ export function initTree() {
     box.addEventListener('click', (e) => {
       const dir = e.target.closest('[data-dir]');
       if (dir) {
-        toggleDir(dir.dataset.dir, !expanded.has(expKey(dir.dataset.dir)));
+        const key = dir.dataset.dir;
+        const willOpen = !expanded.has(expKey(key));
+        // 展开时该目录获得选中态（边框 + 底色）；折叠时清空，不回退到父目录
+        selectedDirKey = willOpen ? key : null;
+        clearFocusRing();
+        toggleDir(key, willOpen, false);
         return;
       }
       const f = e.target.closest('[data-file]');
       if (f) {
         selectedPath = f.dataset.file;
+        // 文件行不铺持久背景，但它所在的最内层已展开目录保持选中态
+        selectedDirKey = parentDirKey(f.dataset.file);
+        clearFocusRing();
         syncSelected();
+        syncSelectedDir();
       }
     });
     box.addEventListener('dblclick', (e) => {

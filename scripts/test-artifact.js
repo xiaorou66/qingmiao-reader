@@ -13,7 +13,8 @@ const {
   AUTOFILE_ICON_CALL_MARKS, AUTOFILE_CLEAN_CALL_MARKS, AUTOFILE_EXTS,
   filetypeIconPath, filetypeIconResource,
   catDefaultIconMark, catCommandMark, catOpenWithMark, catOpenWithCleanMark, catKeyCleanMark,
-  INSTALLER_DISPLAY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
+  INSTALLER_DISPLAY_NAME, PRODUCT_IDENTITY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
+  FRIENDLY_APP_NAME_MARK, FRIENDLY_APP_NAME_CLEAN_MARK,
   UI_ALLOWED,
 } = require('./artifact-check');
 
@@ -59,6 +60,7 @@ const HOOK_OK = '!include "installer-hooks.nsh"\n'
   + `!macro ${POSTINSTALL_HOOK_MARK.slice(7)}\n`
   + `  ${CAT_LINES}\n`
   + `  ${FALLBACK_ICON_MARK}\n`
+  + `  ${FRIENDLY_APP_NAME_MARK}\n`
   + AUTOFILE_ICON_CALL_MARKS.map((m) => '  ' + m).join('')
   + '!macroend\n'
   + `!macro ${PREUNINSTALL_HOOK_MARK.slice(7)}\n`
@@ -69,10 +71,11 @@ const HOOK_OK = '!include "installer-hooks.nsh"\n'
   + `  ${UNINSTALL_HOOK_MARK}\n`
   + `  ${CAT_CLEAN_LINES}\n`
   + `  ${FALLBACK_ICON_CLEAN_MARK}\n`
+  + `  ${FRIENDLY_APP_NAME_CLEAN_MARK}\n`
   + AUTOFILE_CLEAN_CALL_MARKS.map((m) => '  ' + m).join('')
   + '!macroend';
 
-/** 自定义语言文件样本：覆盖 NSIS 内置显示名，productName 不改。 */
+/** 自定义语言文件样本：覆盖 NSIS 内置显示名，productName 保持英文身份锚不变。 */
 const LANG_OK = `${NAME_LANG_MARK}\n${NAME_DA_LANG_MARK}\n`
   + `LangString MUI_TEXT_WELCOME_INFO_TEXT \${LANG_SIMPCHINESE} "此程序将引导你完成 $(^NameDA) 的安装。"`;
 
@@ -95,6 +98,7 @@ function base(over) {
     langText: LANG_OK,
     noticesText: NOTICES_OK,
     resources: [NOTICES_FILE, ...FILETYPE_ICONS.map(filetypeIconResource)],
+    productName: PRODUCT_IDENTITY_NAME,
     filetypeIcons: FILETYPE_ICONS.map((n) => `${n}.ico`),
     cssText: '@font-face {\n  font-family: "MiaoReader WenKai";\n'
       + '  src: local("LXGW WenKai"), url("fonts/miaoreader-wenkai.woff2") format("woff2");\n}',
@@ -109,7 +113,7 @@ console.log('\n[产物断言]');
 let r = checkArtifacts(base());
 eq(r.errors, [], '全部正常：无错误');
 eq(r.warnings, [], '全部正常：无告警');
-eq(r.notes.length, 14, '全部正常：十四项检查都留下了通过记录');
+eq(r.notes.length, 15, '全部正常：十五项检查都留下了通过记录');
 
 r = checkArtifacts(base({ files: ['QingMiaoReader_0.1.6_x64.nsis.zip'] }));
 eq(r.errors.length, 1, '缺少 exe 安装包 → 1 条错误');
@@ -367,7 +371,25 @@ r = checkArtifacts(base({ acceleratorKeys: null }));
 eq(r.errors, [], '配置读不到 → 不报错');
 eq(r.warnings.length, 1, '配置读不到 → 1 条告警');
 
-// —— 安装界面显示名（只改 NSIS 文案，productName 保持不变）——
+// —— 产品名与「打开方式」友好应用名 ——
+
+r = checkArtifacts(base({ productName: '轻瞄阅读器' }));
+eq(r.errors.length, 1, 'productName 改成中文 → 1 条错误（会连带改安装包名等安装身份）');
+eq(/productName/.test(r.errors[0]), true, '错误信息指出 productName');
+
+r = checkArtifacts(base({ productName: null }));
+eq(r.errors, [], '读不到 productName → 不报错');
+eq(r.warnings.length, 1, '读不到 productName → 1 条告警');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(FRIENDLY_APP_NAME_MARK, '') }));
+eq(r.errors.length, 1, '钩子未写 FriendlyAppName → 1 条错误');
+eq(/打开方式友好应用名/.test(r.errors[0]), true, '错误信息点名友好应用名');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(FRIENDLY_APP_NAME_CLEAN_MARK, '') }));
+eq(r.errors.length, 1, '钩子未清理 FriendlyAppName → 1 条错误');
+eq(/卸载清理/.test(r.errors[0]), true, '错误信息点名卸载清理');
+
+// —— 安装界面显示名（自定义语言文件覆盖 NSIS 内置 ^Name / ^NameDA）——
 
 r = checkArtifacts(base({ langText: LANG_OK.replace(NAME_DA_LANG_MARK, 'LangString ^NameDA ${LANG_SIMPCHINESE} "QingMiaoReader"') }));
 eq(r.errors.length, 1, '欢迎页用的 ^NameDA 没覆盖为「轻瞄」→ 1 条错误');
@@ -383,7 +405,7 @@ eq(r.warnings.length, 1, '语言文件读不到 → 1 条告警');
 // 多项同时坏：错误要全部列出，不是只报第一条
 r = checkArtifacts(base({
   files: [], sizeMB: 2, fileVersion: '0.0.9', nsiText: 'x', hookText: 'x',
-  noticesText: null, resources: [],
+  noticesText: null, resources: [], productName: null,
   cssText: '@font-face{font-family:"Source Han Serif SC";src:url("a.woff2")}',
 }));
 eq(r.errors.length, 11, '多项异常时十一条错误全部列出');

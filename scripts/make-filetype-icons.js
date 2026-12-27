@@ -3,7 +3,8 @@
 // 用法：node scripts/make-filetype-icons.js
 //
 // 版式参照 testdocs/图标资源/markdown.svg：纸页（右上切角 + 折角 + 细描边）
-//   + 淡色类型符号 + 右下角轻瞄眼睛徽标（与应用图标同款，按 256 设计框缩放，整组 opacity 0.8）。
+//   + 淡色类型符号 + 右下角「眉毛 + 眼睛」徽标（提取自新版应用图标，眼白加紫色描边）。
+// 渲染：4×4 超采样 + 硬边 SDF 覆盖，保证各尺寸边沿清晰、无双重抗锯齿。
 //
 // 尺寸：16/24/32/48/64/128 六档用 32bpp BMP 条目（兼容性最好），
 // 256 一档用 PNG 条目（未压缩 BMP 单个要 263KB）。
@@ -18,7 +19,7 @@ const SIZES_PNG = [256];
 const OUT_DIR = path.resolve(__dirname, '..', 'src-tauri', 'icons', 'filetype');
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-const cover = (d) => clamp01(0.5 - d);
+const cover = (d) => (d < 0 ? 1 : 0); // 硬边覆盖：抗锯齿完全交给 4x4 超采样，避免双重软化
 const hex = (c) => [
   parseInt(c.slice(1, 3), 16) / 255,
   parseInt(c.slice(3, 5), 16) / 255,
@@ -152,95 +153,117 @@ function sdConvex(pts, r = 0) {
   };
 }
 
-// ── 纸页（所有类别共用，版式同 markdown.svg）─────────────────
-// 三个角（右上除外）用直角：与 markdown.svg 一致，也是 Windows 文件图标的常见做法。
-// 宽度比高度略窄（176 x 220），让图标在列表里更像一张"纸"而不是一个方块。
-const PAGE = { x0: 40, y0: 18, x1: 216, y1: 238, r: 0, fold: 50 };
-const PAGE_TOP = hex('#F8F9FA');
-const PAGE_BOTTOM = hex('#EFF2F5');
-const PAGE_EDGE = hex('#C6CCD4');
-// 折角：左上亮、右下暗的渐变 + 两条直角边的描边（参照参考图与 markdown.svg）
-const FOLD_LIGHT = hex('#F0F2F5');
-const FOLD_DARK = hex('#C9D1DA');
-const EDGE_W = 1.4;
+// ── 纸页（所有类别共用，版式参照 Windows 文件图标参考图）─────
+// 纸页上下贴齐画布边沿（上下无透明边距），宽高比约 3:4；
+// 纸页外（左右留白、右上切角）保持透明，右上折角约占纸宽 30%。
+const PAGE = { x0: 32, y0: 0, x1: 224, y1: 256, r: 0, fold: 58 };
+const FIT = 256 / 220; // 符号与徽标相对旧 220 高度等比放大，保持比例不变
+const PAGE_TOP = hex('#FAFAFA');
+const PAGE_BOTTOM = hex('#F8F8F9');
+const PAGE_EDGE = hex('#BDB5CB'); // 浅紫灰边框线（比参考灰线更浅，带轻微紫调）
+// 折角：内部浅灰紫渐变，略深于纸页但浅于边框线
+const FOLD_LIGHT = hex('#ECE8F2');
+const FOLD_DARK = hex('#DED8E8');
+const EDGE_W = 1.6; // 大尺寸边框半宽（约纸宽 1.8%，参考图 3px/167px）
 
-const foldLine = (x, y) => (x - (PAGE.x1 - PAGE.fold) - (y - PAGE.y0)) / Math.SQRT2;
-const foldTri = sdConvex([
-  [PAGE.x1 - PAGE.fold, PAGE.y0],
-  [PAGE.x1, PAGE.y0 + PAGE.fold],
-  [PAGE.x1 - PAGE.fold, PAGE.y0 + PAGE.fold],
-], 0);
+// 折角竖/横边对齐到输出像素中心，避免 48px 等尺寸落到像素边界产生双线重影。
+function foldGeom(sc) {
+  const snap = (v) => (Math.round(v * sc - 0.5) + 0.5) / sc;
+  const fx = snap(PAGE.x1 - PAGE.fold);
+  const fy = snap(PAGE.y0 + PAGE.fold);
+  const dx = PAGE.x1 - fx;
+  const dy = fy - PAGE.y0;
+  const len = Math.hypot(dx, dy);
+  return {
+    fx, fy,
+    // 过 (fx,y0) → (x1,fy) 的斜线，负 = 纸页内（左下侧）
+    foldLine: (x, y) => ((x - fx) * dy - (y - PAGE.y0) * dx) / len,
+    foldTri: sdConvex([[fx, PAGE.y0], [PAGE.x1, fy], [fx, fy]], 0),
+  };
+}
 
-function drawPage(c, x, y, sc) {
-  // 小尺寸下 1.4 设计单位的细描边会被单点采样漏掉（32px 整条消失），
-  // 按输出像素给半宽设保底，保证每条边至少稳定命中一个采样点。
-  const edgeW = Math.max(EDGE_W, 0.65 / sc);
-  const body = Math.max(
-    sdRoundRect(x, y, PAGE.x0, PAGE.y0, PAGE.x1, PAGE.y1, PAGE.r),
-    foldLine(x, y),
-  );
+function drawPage(c, x, y, sc, edgeCol, lineW, fg) {
+  const rectD = sdRoundRect(x, y, PAGE.x0, PAGE.y0, PAGE.x1, PAGE.y1, PAGE.r);
+  const body = Math.max(rectD, fg.foldLine(x, y));
   const a = cover(body * sc);
-  if (a <= 0) return;
+  if (a <= 0) return; // 纸页外（含右上切角）保持全透明
+
   const t = clamp01((y - PAGE.y0) / (PAGE.y1 - PAGE.y0));
   blend(c, mix3(PAGE_TOP, PAGE_BOTTOM, t), a);
 
-  // 折角：内部渐变（沿对角线由亮到暗）+ 边框线
-  const fd = foldTri(x, y);
-  const fa = cover(fd * sc);
+  // 折角三角：浅灰紫渐变
+  const fd = fg.foldTri(x, y);
+  const fa = cover(fd * sc) * a;
   if (fa > 0) {
-    const ft = clamp01(((x - (PAGE.x1 - PAGE.fold)) + (y - PAGE.y0)) / (2 * PAGE.fold));
+    const ft = clamp01(((x - fg.fx) + (y - PAGE.y0)) / (2 * PAGE.fold));
     blend(c, mix3(FOLD_LIGHT, FOLD_DARK, ft), fa);
-    blend(c, PAGE_EDGE, cover((Math.abs(fd) - edgeW) * sc) * fa);
   }
 
-  blend(c, PAGE_EDGE, cover((Math.abs(body) - edgeW) * sc)); // 轮廓细描边
+  // 纸页轮廓：只在纸页内沿边界铺 lineW 实线，不越出到透明切角；
+  // 斜边由 body 一并描出，不再重复叠画，避免重影。
+  blend(c, edgeCol, cover(-(body + lineW) * sc) * a);
+
+  // 折角的竖边、横边：线与折角顶点共用同一套像素对齐坐标，无双线
+  const dV = Math.max(Math.abs(x - fg.fx) - lineW / 2, Math.max(PAGE.y0 - y, y - fg.fy));
+  const dH = Math.max(Math.abs(y - fg.fy) - lineW / 2, Math.max(fg.fx - x, x - PAGE.x1));
+  blend(c, edgeCol, cover(Math.min(dV, dH) * sc) * a);
 }
 
-// ── 右下角轻瞄眼睛徽标（与应用图标同款，整组 opacity 0.8）─────
-const BADGE = { size: 64, right: 8, bottom: 8, opacity: 0.8 };
-const BADGE_X = PAGE.x1 - BADGE.right - BADGE.size;
-const BADGE_Y = PAGE.y1 - BADGE.bottom - BADGE.size;
-const BADGE_K = 232 / BADGE.size; // 应用图标 256 空间（底块 12..244）→ 设计空间
+// ── 右下角：提取新版应用图标的「眉毛 + 眼睛」元素（紫色描边） ──
+// 眼睛按 88% 等比缩小、中心下移 10（对应应用图标的眉眼比例）。
+// 徽标直接放在 256 设计坐标，距纸页右下边各 12px（沿用选定的 +4 档）。
+const BADGE = { size: 64, x: 148, y: 180, opacity: 1.0 };
+const BADGE_X = BADGE.x;
+const BADGE_Y = BADGE.y;
+const BADGE_CX = BADGE_X + BADGE.size / 2;
+const BADGE_CY = BADGE_Y + BADGE.size / 2;
+const EYE_K = 3.15; // 徽标设计单位 → 应用图标 256 空间
+const STROKE = 2.4; // 紫色描边半宽（徽标设计单位）
+const BROW_ANCHOR = { cx: 128, cy: 150 };
+const BROW_ARC = { Rx: 96, Ry: 84, thick: 18, aMax: (64 * Math.PI) / 180 };
+const EYE_SCALE = 0.88;
+const EYE_GAP = 10;
+const EYE = { cx: 128, cy: BROW_ANCHOR.cy + EYE_GAP, rx: 80 * EYE_SCALE, ry: 50 * EYE_SCALE };
+const PUPIL = { rx: 25 * EYE_SCALE, ry: 44 * EYE_SCALE, angle: (30 * Math.PI) / 180 };
+const HILITE = { cx: 128 + 17 * EYE_SCALE, cy: EYE.cy - 20 * EYE_SCALE, r: 12 * EYE_SCALE };
+const B_BROW = hex('#241435');
+const B_STROKE = hex('#7E5BBE');
+const B_PUPIL = hex('#332048');
 
-const B_TOP = hex('#0A2350'); // 深蓝
-const B_BOTTOM = hex('#0E9488'); // 青绿
-const B_PUPIL = hex('#06182E');
-const B_BROW = hex('#020A16');
-const EYE = { cx: 128, cy: 150, rx: 80, ry: 50 };
-const PUPIL = { rx: 31, ry: 43 };
-const HILITE = { cx: 145, cy: 130, r: 12 };
-const BROW_ARC = { Rx: 96, Ry: 84, thick: 18, aMax: (64 * Math.PI) / 180, fade: (10 * Math.PI) / 180 };
-
-// 与 make-icon.js 同一公式：与眼睛同心的椭圆环上段，中间厚两端收细
 function browAlpha(x, y, sc) {
-  const nx = (x - EYE.cx) / BROW_ARC.Rx;
-  const ny = (y - EYE.cy) / BROW_ARC.Ry;
+  const nx = (x - BROW_ANCHOR.cx) / BROW_ARC.Rx;
+  const ny = (y - BROW_ANCHOR.cy) / BROW_ARC.Ry;
   const a = Math.abs(Math.atan2(ny, nx) + Math.PI / 2);
-  if (a > BROW_ARC.aMax + BROW_ARC.fade) return 0;
-  const endMask = clamp01((BROW_ARC.aMax + BROW_ARC.fade - a) / BROW_ARC.fade);
-  const taper = 0.35 + 0.65 * Math.cos(Math.min(a / BROW_ARC.aMax, 1) * (Math.PI / 2));
+  if (a > BROW_ARC.aMax) return 0;
+  const taper = Math.pow(Math.cos(Math.min(a / BROW_ARC.aMax, 1) * (Math.PI / 2)), 0.55);
   const thick = BROW_ARC.thick * taper;
   const grad = Math.hypot((2 * nx) / BROW_ARC.Rx, (2 * ny) / BROW_ARC.Ry);
   if (grad < 1e-6) return 0;
   const dist = (nx * nx + ny * ny - 1) / grad;
-  return cover((Math.abs(dist) - thick / 2) * sc) * endMask;
+  return cover((Math.abs(dist) - thick / 2) * sc);
+}
+
+function sdEllipseRot(x, y, cx, cy, rx, ry, angle) {
+  const dx = x - cx, dy = y - cy;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const lx = c * dx - s * dy, ly = s * dx + c * dy;
+  return (Math.hypot(lx / rx, ly / ry) - 1) * Math.min(rx, ry);
 }
 
 function drawBadge(c, x, y, sc) {
-  if (x < BADGE_X - 1 || x > BADGE_X + BADGE.size + 1) return;
-  if (y < BADGE_Y - 1 || y > BADGE_Y + BADGE.size + 1) return;
-  const u = (x - BADGE_X) * BADGE_K + 12; // 换算到应用图标 256 空间
-  const v = (y - BADGE_Y) * BADGE_K + 12;
-  const usc = sc / BADGE_K; // 应用图标空间 1 单位 = 多少输出像素
-
+  if (x < BADGE_X - 2 || x > BADGE_X + BADGE.size + 2) return;
+  if (y < BADGE_Y - 2 || y > BADGE_Y + BADGE.size + 2) return;
+  const u = EYE.cx + (x - BADGE_CX) * EYE_K;
+  const v = 120 + (y - BADGE_CY) * EYE_K;
+  const usc = sc / EYE_K;
   const b = [0, 0, 0, 0];
-  const bg = cover(sdRoundRect(u, v, 12, 12, 244, 244, 52) * usc);
-  if (bg <= 0) return;
-  const t = clamp01((v - 12) / 232);
-  blend(b, [0, 1, 2].map((i) => B_TOP[i] + (B_BOTTOM[i] - B_TOP[i]) * t), bg);
+
+  const sw = STROKE * EYE_K; // 描边宽度（应用图标空间）
+  const dStroke = sdEllipse(u, v, EYE.cx, EYE.cy, EYE.rx + sw, EYE.ry + sw);
+  blend(b, B_STROKE, cover(dStroke * usc));
   blend(b, B_BROW, browAlpha(u, v, usc));
   blend(b, [1, 1, 1], cover(sdEllipse(u, v, EYE.cx, EYE.cy, EYE.rx, EYE.ry) * usc));
-  blend(b, B_PUPIL, cover(sdEllipse(u, v, EYE.cx, EYE.cy, PUPIL.rx, PUPIL.ry) * usc));
+  blend(b, B_PUPIL, cover(sdEllipseRot(u, v, EYE.cx, EYE.cy, PUPIL.rx, PUPIL.ry, PUPIL.angle) * usc));
   blend(b, [1, 1, 1], cover(sdCircle(u, v, HILITE.cx, HILITE.cy, HILITE.r) * usc));
 
   blend(c, [b[0], b[1], b[2]], b[3] * BADGE.opacity);
@@ -250,16 +273,27 @@ function drawBadge(c, x, y, sc) {
 // 版面约定：符号只画在 SYM 框内，上边留出与折角的间距、下边留出与徽标的间距，
 // 不与这两处贴边。
 const SYM = { x0: 72, y0: 80, x1: 176, y1: 150 };
-const GLOSS = 0.22; // 高光强度
+const GLOSS = 0.14; // 高光强度
+// 16px 档符号清晰度分档（纸页边框 18 类完全一致，均为 1px 实色，不在此调整）：
+//   THIN16：笔画半宽 <8 设计单位，SDF 外扩 3 + 去高光提亮；
+//   BOOST16：其余 12 类，外扩 4 + 去高光提亮 + 20% 加深，与前者 16px 实色度对齐。
+// 仅影响 16px 档，24~256 档完全不变。
+const THIN16 = new Set(['audio', 'css', 'js']);
+const BOOST16 = new Set(['code', 'text', 'markdown', 'image', 'video', 'fallback', 'json', 'web', 'java', 'c', 'yaml', 'mindmap']);
+let SYM_BIAS = 0;
+let SYM_CRISP = false;
+let SYM_DARK = 0;
 
 function ink(c, x, y, sc, d, col, depth = 1) {
-  const cov = cover(d * sc);
+  const cov = cover((d - SYM_BIAS) * sc);
   if (cov <= 0) return;
   const t = clamp01((y - SYM.y0) / (SYM.y1 - SYM.y0));
-  blend(c, mix3(mix3(col, WHITE, 0.2 * depth), mix3(col, BLACK, 0.12 * depth), t), cov);
+  const cc = SYM_DARK > 0 ? mix3(col, BLACK, SYM_DARK) : col;
+  const top = SYM_CRISP ? cc : mix3(cc, WHITE, 0.2 * depth);
+  blend(c, mix3(top, mix3(cc, BLACK, 0.12 * depth), t), cov);
   // 高光：沿左上→右下的对角线衰减，只落在符号的左上区域
   const g = clamp01(1 - ((x - SYM.x0) * 0.8 + (y - SYM.y0) * 1.4) / 78);
-  if (g > 0) blend(c, WHITE, cov * g * GLOSS * depth);
+  if (g > 0 && !SYM_CRISP) blend(c, WHITE, cov * g * GLOSS * depth);
 }
 
 // ── 十八类符号（全部落在 SYM 框内）──────────────────────────
@@ -451,9 +485,16 @@ function render(kind, S) {
   const k = BASE / S;
   const sc = S / BASE;
   const px = new Uint8Array(S * S * 4);
-  const SS = 2; // 2×2 超采样：细描边与小尺寸边缘更稳定
+  const SS = 4; // 4×4 超采样：边缘锐利且无锯齿
   const ssc = sc / SS;
   const inv = 1 / (SS * SS);
+  // 轮廓线全宽：小尺寸 1 输出像素（单条细线），大尺寸 3.2 设计单位（约纸宽 1.8%）
+  const lineW = Math.max(EDGE_W * 2, BASE / S);
+  const edgeCol = PAGE_EDGE;
+  const fg = foldGeom(sc);
+  SYM_BIAS = S === 16 ? (BOOST16.has(kind) ? 4 : THIN16.has(kind) ? 3 : 0) : 0;
+  SYM_CRISP = S === 16 && (BOOST16.has(kind) || THIN16.has(kind));
+  SYM_DARK = S === 16 && BOOST16.has(kind) ? 0.2 : 0;
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
       let r = 0, g = 0, b = 0, a = 0;
@@ -461,9 +502,12 @@ function render(kind, S) {
         for (let sx = 0; sx < SS; sx++) {
           const fx = (x + (sx + 0.5) / SS) * k;
           const fy = (y + (sy + 0.5) / SS) * k;
+          // 符号与徽标沿用旧设计坐标，按 FIT 等比放大并居中映射到满幅纸页
+          const ux = (fx - 128) / FIT + 128;
+          const uy = (fy - 128) / FIT + 128;
           const c = [0, 0, 0, 0];
-          drawPage(c, fx, fy, ssc);
-          SYMBOLS[kind](c, fx, fy, ssc);
+          drawPage(c, fx, fy, ssc, edgeCol, lineW, fg);
+          SYMBOLS[kind](c, ux, uy, ssc);
           drawBadge(c, fx, fy, ssc);
           const w = c[3] * inv;
           r += c[0] * w; g += c[1] * w; b += c[2] * w; a += w;

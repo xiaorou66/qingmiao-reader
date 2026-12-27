@@ -88,9 +88,15 @@ async function chooseFile() {
   await openFileWithRoot(file);
 }
 
+/** 用户主动打开文件或文件夹时同步展开目录栏；已展开则不动，避免多余写盘。 */
+function expandTreeOnOpen() {
+  if (state.settings.treeCollapsed) setCollapsed(false);
+}
+
 async function openFolder(dir) {
   const ok = await loadFolder(dir);
   if (!ok) return false;
+  expandTreeOnOpen();
   // 打开文件夹不再记入「最近打开」（那里现在是文件列表）；文档由 activateTab 记录
   cleanupOrphans(dir, state.entries);
   hideErrBar();
@@ -865,9 +871,12 @@ async function boot() {
   };
   // 切标签时把左树 + 顶栏路径切到该标签所属目录；loadFolder 内部会 renderTree，两者一起更新
   hooks.onRootChange = (root) => loadFolder(root);
-  // 切到内置页时清空左树与路径框（root 由 tabs.js 置空，这里只负责重渲染）
+  // 切到内置页时清空左树与路径框；只有没有任何文档标签打开时才顺带收起左目录栏，
+  // 否则用户切回其它标签时会发现目录栏凭空消失（root 由 tabs.js 置空）
   hooks.onRootCleared = () => {
     state.entries = [];
+    const hasDocTab = state.session.tabs.some((t) => !isBuiltin(t.path));
+    if (!hasDocTab && !state.settings.treeCollapsed) setCollapsed(true);
     renderTree();
     updateNetBar();
     document.dispatchEvent(new CustomEvent('qingmiaoreader:root-changed', { bubbles: true }));
@@ -900,7 +909,8 @@ async function boot() {
   initLinks();
   initShortcuts();
 
-  setCollapsed(state.settings.treeCollapsed);
+  setCollapsed(state.settings.treeCollapsed, true);  // 启动按存档瞬时恢复，不播展开/收起动画
+  hooks.onFileOpened = expandTreeOnOpen;
 
   // 会话恢复出来的标签不经过 openTab，监听要在这里补注册
   await rewatchAll();

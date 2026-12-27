@@ -682,6 +682,9 @@ function mockScript() {
         fail('not_found', '模拟：没有这个文件 ' + p);
       }
       case 'watch_file':
+        return window.__E2E_WATCH_DEGRADE__
+          ? { path: String((args && args.req && args.req.path) || ''), registered: true, events_enabled: false }
+          : null;
       case 'unwatch_file':
         return null;
       case 'write_log': {
@@ -779,6 +782,33 @@ async function main() {
     // 键盘可达性就测不了。打开焦点模拟，让页面表现得像真的在前台。
     try { await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }); } catch { /* 老版本忽略 */ }
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: mockScript() });
+    // 首帧采样：在 #sidebar 插入 DOM 的瞬间记录宽度与 class，并监听后续是否添加 is-collapsed / 播放过渡。
+    // DOMContentLoaded 时模块脚本的 await 微任务可能已经跑完 setCollapsed，抓不到「先展开再收起」，
+    // 因此必须用 MutationObserver 在元素插入那一刻采样。
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      window.__bootSidebar = { addedClass: 0, transitions: 0 };
+      const bootWatch = new MutationObserver(() => {
+        const sb = document.getElementById('sidebar');
+        if (!sb) return;
+        bootWatch.disconnect();
+        const btn = document.getElementById('btn-tree');
+        window.__bootSidebar.cls = sb.className;
+        window.__bootSidebar.w = sb.getBoundingClientRect().width;
+        window.__bootSidebar.btnCls = btn ? btn.className : null;
+        window.__bootSidebar.icon = btn && btn.querySelector('use') ? btn.querySelector('use').getAttribute('href') : null;
+        new MutationObserver((muts) => {
+          for (const m of muts) {
+            // 只统计「从展开变为收起」；instant 恢复时短暂加/去 no-transition 不改变收起态
+            if (m.oldValue && !m.oldValue.includes('is-collapsed')
+              && m.target.classList && m.target.classList.contains('is-collapsed')) {
+              window.__bootSidebar.addedClass++;
+            }
+          }
+        }).observe(sb, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+        sb.addEventListener('transitionstart', () => { window.__bootSidebar.transitions++; });
+      });
+      bootWatch.observe(document, { childList: true, subtree: true });
+    ` });
 
     const evaluate = async (expression) => {
       const r = await cdp.send('Runtime.evaluate', {
@@ -806,6 +836,16 @@ async function main() {
     console.log('\n[冷启动]');
     await waitFor(`document.querySelector('#empty') && !document.querySelector('#empty').hidden`, '空状态出现');
     ok(await evaluate(`!document.querySelector('#empty').hidden`), '无会话时显示空状态');
+    ok(await evaluate(`document.querySelector('#sidebar').classList.contains('is-collapsed')`),
+      '首次启动左目录栏默认收起');
+    const bootSidebar = await evaluate(`window.__bootSidebar`);
+    ok(bootSidebar && bootSidebar.cls.includes('is-collapsed') && bootSidebar.w === 0
+      && bootSidebar.addedClass === 0 && bootSidebar.transitions === 0,
+      '首帧 DOM（#sidebar 插入瞬间）左目录栏已是收起态宽度 0，且全程无二次收起/过渡 ' + JSON.stringify(bootSidebar));
+    ok(bootSidebar && bootSidebar.btnCls.includes('is-off') && bootSidebar.icon === '#i-tree-collapsed',
+      '首帧目录按钮已同步为收起态图标');
+    ok(fs.readFileSync(path.join(UI, 'index.html'), 'utf8').includes('<aside id="sidebar" class="is-collapsed">'),
+      'index.html 静态首帧即为收起态（不依赖 JS 后补）');
     // 空状态说明：单块两行（AI 定位语 + 格式清单，中间一个 <br>）。
     // 按子节点拆行而不是切 innerHTML 字符串：浏览器回读 innerHTML 时会把源码写法重新序列化，
     // 字符串切分写法会跟着源码的 <br> / <br/> 写法变脆。
@@ -830,6 +870,7 @@ async function main() {
           const cs = hints[0] ? getComputedStyle(hints[0]) : null;
           return {
             sub: sub ? sub.textContent : null,
+            subFontSize: sub ? getComputedStyle(sub).fontSize : null,
             blocks: hints.length,
             lines,
             hasSkill: /Skill/i.test(all),
@@ -840,10 +881,11 @@ async function main() {
       `),
       {
         sub: '轻瞄一眼，只看不写...',
+        subFontSize: '16px',
         blocks: 1,
         lines: [
           '轻瞄是一个轻量阅读器，专注查看 AI 工作流中的 Markdown、PDF、脑图、代码、图片与音视频',
-          '支持查看 md / pdf / py / js / json / html / txt / png / jpg / webp / svg / mp4 / mp3 / xmind / mm 等格式文件',
+          '支持 md、pdf、xmind、py、js、ts、sh、json、yaml、html、txt、png、jpg、webp、svg、mp4、mp3 等格式',
         ],
         hasSkill: false,
         fontSize: '14px',
@@ -868,6 +910,8 @@ async function main() {
     console.log('\n[目录树]');
     await evaluate(`document.querySelector('#btn-open').click()`);
     await waitFor(`document.querySelectorAll('#tree [data-file]').length >= 3`, '目录树渲染');
+    ok(await evaluate(`!document.querySelector('#sidebar').classList.contains('is-collapsed')`),
+      '打开文件夹后左目录栏同步展开');
     // 扫描放开后树里含全部文件；可打开的 = md + 图片 + 代码/配置/纯文本（.zip 与 .docx 仍灰显）。
     // 此刻 scripts/ assets/ legacy/ 仍折叠，build.sh / shot.png / old.zip 未渲染，所以可见 15 份。
     eq(await evaluate(`document.querySelectorAll('#tree [data-file]').length`), 15, '树里有 15 份可见文件（三个子目录折叠中；6 md + 3 图片 + 4 代码/文本 + 1 zip + 1 docx）');
@@ -916,7 +960,28 @@ async function main() {
     const selBg = await evaluate(`
       getComputedStyle(document.querySelector('#tree [data-file].is-selected')).backgroundColor
     `);
-    ok(selBg !== 'rgba(0, 0, 0, 0)' && selBg !== 'transparent', `选中行有可见背景（computed: ${selBg}）`);
+    ok(selBg === 'rgba(0, 0, 0, 0)' || selBg === 'transparent',
+      `单击选中移开鼠标后无持久背景（computed: ${selBg}）`);
+    const selCenter = await evaluate(`
+      (() => {
+        const r = document.querySelector('#tree [data-file].is-selected').getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      })()
+    `);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: selCenter.x, y: selCenter.y });
+    await sleep(80);
+    const selHoverBg = await evaluate(`
+      getComputedStyle(document.querySelector('#tree [data-file].is-selected')).backgroundColor
+    `);
+    ok(selHoverBg !== 'rgba(0, 0, 0, 0)' && selHoverBg !== 'transparent',
+      `hover 目录行时仍有背景（computed: ${selHoverBg}）`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+    await sleep(80);
+    const selAfterMoveBg = await evaluate(`
+      getComputedStyle(document.querySelector('#tree [data-file].is-selected')).backgroundColor
+    `);
+    ok(selAfterMoveBg === 'rgba(0, 0, 0, 0)' || selAfterMoveBg === 'transparent',
+      `移开鼠标后背景消失（computed: ${selAfterMoveBg}）`);
 
     // 改点另一份：选中态跟着走，仍然不打开
     await evaluate(`
@@ -939,6 +1004,14 @@ async function main() {
       [...document.querySelectorAll('#tree [data-file]')]
         .find((n) => n.dataset.file.endsWith('readme.md')).classList.contains('is-active')
     `), '双击打开的文件成为活动行');
+    const activeBg = await evaluate(`
+      getComputedStyle(
+        [...document.querySelectorAll('#tree [data-file]')]
+          .find((n) => n.dataset.file.endsWith('readme.md'))
+      ).backgroundColor
+    `);
+    ok(activeBg !== 'rgba(0, 0, 0, 0)' && activeBg !== 'transparent',
+      `双击打开后活动行保留选中背景（computed: ${activeBg}）`);
 
     // 关掉测试标签，让后续用例从「无标签」的干净状态继续
     await evaluate(`document.querySelector('#tabs .tclose').click()`);
@@ -946,6 +1019,10 @@ async function main() {
 
     /* ── 3. 打开文档 → 渲染结果 ──────────────────────── */
     console.log('\n[文档渲染]');
+    // 手动收起后再打开文件，验证 openTab 成功时同步展开目录栏
+    await evaluate(`document.querySelector('#btn-tree').click()`);
+    ok(await evaluate(`document.querySelector('#sidebar').classList.contains('is-collapsed')`),
+      '手动点目录按钮可收起左栏');
     await evaluate(`
       [...document.querySelectorAll('#tree [data-file]')]
         .find((n) => n.dataset.file.endsWith('readme.md')).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
@@ -957,6 +1034,8 @@ async function main() {
       '正文渲染完成',
       120000
     );
+    ok(await evaluate(`!document.querySelector('#sidebar').classList.contains('is-collapsed')`),
+      '手动收起后打开文件时左目录栏同步展开');
     eq(
       await evaluate(`
         (() => {
@@ -1635,6 +1714,32 @@ async function main() {
     console.log('\n[主题]');
     await evaluate(`document.querySelector('#btn-theme').click()`);
     await waitFor(`document.querySelector('[data-theme-id]')`, '主题面板展开');
+    eq(await evaluate(`document.documentElement.dataset.theme`), 'lilac', '默认主题为烟紫');
+    eq(await evaluate(`document.querySelector('#panel-theme .theme-item').dataset.themeId`),
+      'lilac', '主题面板首项为烟紫');
+    const themeList = await evaluate(`[...document.querySelectorAll('#panel-theme .theme-item')]
+      .map(el => el.dataset.themeId + ':' + el.querySelector('.theme-name').textContent).join(',')`);
+    eq(themeList, 'lilac:烟紫,dark:深色,light:浅蓝,green:护眼绿,paper:暖纸',
+      '主题面板顺序为烟紫/深色/浅蓝/护眼绿/暖纸，原浅色已改名浅蓝');
+
+    // 烟紫主题的搜索高亮 / 语法高亮 / 危险红是独立一套，不再沿用浅蓝默认值
+    const lilacTokens = await evaluate(`
+      (() => {
+        const cs = getComputedStyle(document.documentElement);
+        const pick = (n) => cs.getPropertyValue(n).trim().toUpperCase();
+        return {
+          mark: pick('--mark-bg'), del: pick('--hl-deletion'),
+          dangerStrong: pick('--danger-strong'), dangerSoft: pick('--danger-soft'),
+          keyword: pick('--hl-keyword'), attr: pick('--hl-attr'),
+        };
+      })()
+    `);
+    eq(lilacTokens.mark, '#E6D4F4', '烟紫主题搜索高亮底为独立浅紫 --mark-bg');
+    eq(lilacTokens.del, '#B3263A', '烟紫主题 --hl-deletion 独立莓红');
+    eq(lilacTokens.dangerStrong, '#8A1F2E', '烟紫主题危险按下文字 --danger-strong 独立深莓红');
+    eq(lilacTokens.dangerSoft, '#F6E6EB', '烟紫主题危险按下底 --danger-soft 独立淡莓粉');
+    eq(lilacTokens.keyword, '#7E3B9B', '烟紫主题关键字色 --hl-keyword 独立');
+    eq(lilacTokens.attr, '#B03A6B', '烟紫主题属性色 --hl-attr 独立');
 
     // 主题列表相邻项之间额外 1px：首项无 margin，后续各项间距一致且非零
     const themeGap = await evaluate(`
@@ -1660,7 +1765,7 @@ async function main() {
     eq(await evaluate(`document.documentElement.dataset.theme`), 'dark', '切到深色主题');
     ok(await evaluate(`localStorage.getItem('qingmiaoreader.theme') === 'dark'`), '主题写进 localStorage（下次启动沿用）');
 
-    // 网络提示条四主题各自配色：临时切 dataset.theme 读计算值，读完还原（同步、无异步渲染）
+    // 网络提示条各主题各自配色：临时切 dataset.theme 读计算值，读完还原（同步、无异步渲染）
     const themeNetPalettes = await evaluate(`
       (() => {
         const root = document.documentElement;
@@ -1672,7 +1777,7 @@ async function main() {
         };
         const rgb = chan;
         const out = {};
-        for (const t of ['light', 'dark', 'green', 'paper']) {
+        for (const t of ['light', 'dark', 'green', 'paper', 'lilac']) {
           root.dataset.theme = t;
           const cs = getComputedStyle(root);
           out[t] = {
@@ -1696,13 +1801,10 @@ async function main() {
     const darkNP = themeNetPalettes.dark;
     const greenNP = themeNetPalettes.green;
     const paperNP = themeNetPalettes.paper;
-    // 四主题边框互不相同（各有一套），且按钮边框/hover 都跟随本主题边框（同源）
-    ok(
-      !same(lightNP.border, darkNP.border) && !same(darkNP.border, greenNP.border)
-        && !same(greenNP.border, paperNP.border) && !same(lightNP.border, paperNP.border),
-      '四主题网络提示条边框色各不相同',
-    );
-    for (const t of ['light', 'dark', 'green', 'paper']) {
+    // 五主题边框互不相同（各有一套），且按钮边框/hover 都跟随本主题边框（同源）
+    const netBorders = ['light', 'dark', 'green', 'paper', 'lilac'].map((t) => themeNetPalettes[t].border.join(','));
+    ok(new Set(netBorders).size === 5, '五主题网络提示条边框色各不相同');
+    for (const t of ['light', 'dark', 'green', 'paper', 'lilac']) {
       const p = themeNetPalettes[t];
       ok(
         same(p.btnBorder, p.border) && same(p.hover, p.border),
@@ -2034,6 +2136,10 @@ async function main() {
     const settingsDetail = await evaluate(`
       (() => {
         const p = document.querySelector('#panel-settings');
+        // 下列颜色断言基于浅色令牌，显式锁定 light 避免受默认主题影响
+        const root = document.documentElement;
+        const savedTheme = root.dataset.theme;
+        root.dataset.theme = 'light';
         const secs = [...p.querySelectorAll('.psec')];
         // 用稳定 class 定位重置区，不写死标题文字（主人可改标题）
         const reset = p.querySelector('.psec.psec-sep');
@@ -2047,6 +2153,7 @@ async function main() {
           borderOk: !!(cs && parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle === 'solid'),
           borderColor: cs ? cs.borderTopColor : '',
         };
+        root.dataset.theme = savedTheme;
       })()
     `);
     eq(settingsDetail.noFontNote, true, '设置弹层不再显示字体生僻字回退提示');
@@ -2150,7 +2257,7 @@ async function main() {
     await evaluate(`document.querySelector('#modal .modal-close').click()`);
     await waitFor(`document.querySelector('#modal').hidden`, '恢复默认确认框关闭');
 
-    // 走真实入口：顶栏帮助 → 开发态五个入口（四页 + 缓存目录）→ 关于轻瞄
+    // 走真实入口：顶栏帮助 → 开发态五个入口（四页 + 缓存目录）→ 关于我们
     await evaluate(`document.querySelector('#btn-help').click()`);
     await waitFor(`!document.querySelector('#panel-help').hidden`, '帮助浮层打开');
     await waitFor(
@@ -2162,7 +2269,12 @@ async function main() {
     `);
     ok(
       Array.isArray(helpEntries) && helpEntries.slice().sort().join(',') === 'about,cache,disclaimer,guide,release',
-      '开发态帮助浮层五个入口（关于轻瞄 / 帮助中心 / 更新日志 / 免责声明 / 缓存目录）',
+      '开发态帮助浮层五个入口（关于我们 / 帮助中心 / 更新日志 / 免责声明 / 缓存目录）',
+    );
+    eq(
+      await evaluate(`document.querySelector('[data-help="about"]').textContent.trim()`),
+      '关于我们',
+      '帮助浮层「关于我们」入口文字',
     );
     eq(
       await evaluate(`(() => {
@@ -2266,7 +2378,7 @@ async function main() {
     // 窗口聚焦等自动刷新不碰内置页，避免切回应用时重建 DOM 打断阅读位置
     const helpReads = await evaluate(`window.__E2E_CALLS__.filter((c) => c === 'read_text').length`);
     await evaluate(`
-      window.__E2E_SYNTH_TEXT__ = { 'c:/e2e/__help__/about.md': '# 关于轻瞄\\n\\n刷新测试标记' };
+      window.__E2E_SYNTH_TEXT__ = { 'c:/e2e/__help__/about.md': '# 关于我们\\n\\n刷新测试标记' };
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }));
     `);
     await waitFor(`document.querySelector('#doc').textContent.includes('刷新测试标记')`, '内置页 F5 刷新后渲染新内容');
@@ -2928,6 +3040,9 @@ async function main() {
     eq(
       await evaluate(`
         (() => {
+          const root = document.documentElement;
+          const saved = root.dataset.theme;
+          root.dataset.theme = 'light';   // 断言基于浅色 --border，显式锁定
           const probe = document.createElement('div');
           probe.className = 'recent-head';
           document.querySelector('#empty').appendChild(probe);
@@ -2937,6 +3052,7 @@ async function main() {
             color: cs.borderBottomColor,
           };
           probe.remove();
+          root.dataset.theme = saved;
           return out;
         })()
       `),
@@ -4350,7 +4466,7 @@ async function main() {
     eq(pg.otherNav.prevDisabled, true, '单图目录上一张禁用');
     eq(pg.otherNav.nextDisabled, true, '单图目录下一张禁用');
     eq(pg.rootTabKept, true, '根目录那个图片标签没被别的目录翻页带走');
-    eq(pg.title, '图片预览 — 轻瞄', '图片预览时窗口标题固定为「图片预览 — 轻瞄」');
+    eq(pg.title, '图片预览 — 轻瞄阅读器', '图片预览时窗口标题固定为「图片预览 — 轻瞄阅读器」');
 
     // 序号输入框：输入第几张回车/失焦跳到那张；越界提示并夹紧；Esc/非数字回显当前
     console.log('\n[图片序号输入框]');
@@ -4679,7 +4795,7 @@ async function main() {
     eq(durFmt.bad, '', '无效时长返回空串');
     eq(durFmt.zero, '', '0 秒视为无效返回空串');
     eq(mv.video.tabTitle, 'clip.mp4', '标签标题为文件名');
-    eq(mv.video.winTitle, 'clip.mp4 — 轻瞄', '媒体标签窗口标题用文件名（不固定「媒体预览」）');
+    eq(mv.video.winTitle, 'clip.mp4 — 轻瞄阅读器', '媒体标签窗口标题用文件名（不固定「媒体预览」）');
     eq(mv.video.searchDisabled, true, '媒体标签下搜索按钮置灰');
     eq(mv.video.searchTitle, '音视频没有可查找的文字', '搜索按钮提示音视频无文字');
     eq(mv.video.outlineHidden, true, '媒体标签下大纲隐藏');
@@ -4701,13 +4817,13 @@ async function main() {
     eq(mv.settings.allMediaWhy, true, '置灰提示统一为「音视频播放不受此项影响」文案');
     eq(mv.ctrlF.hidden, true, '媒体标签下 Ctrl+F 不开搜索栏');
 
-    // 媒体查看器底色：与 PDF 查看器同色（复用 --pdf-bg，四主题各取 PDF 底色）
+    // 媒体查看器底色：与 PDF 查看器同色（复用 --pdf-bg，各主题各取 PDF 底色）
     const mvColors = await evaluate(`(() => {
       const root = document.documentElement;
       const prev = root.dataset.theme || '';
       const box = document.querySelector('#mediaview');
       const out = {};
-      for (const th of ['light', 'dark', 'green', 'paper']) {
+      for (const th of ['light', 'dark', 'green', 'paper', 'lilac']) {
         root.dataset.theme = th;
         out[th] = getComputedStyle(box).backgroundColor;
       }
@@ -4718,6 +4834,7 @@ async function main() {
     eq(mvColors.dark, 'rgb(27, 30, 35)', '深色主题媒体区底色与 PDF 同色（--bg #1B1E23）');
     eq(mvColors.green, 'rgb(234, 242, 232)', '护眼绿主题媒体区底色与 PDF 同色（--bg #EAF2E8）');
     eq(mvColors.paper, 'rgb(247, 241, 227)', '纸质主题媒体区底色与 PDF 同色（--bg #F7F1E3）');
+    eq(mvColors.lilac, 'rgb(223, 221, 227)', '烟紫主题媒体区底色与 PDF 同色（--pdf-bg #DFDDE3）');
     // 浅色三主题只留 1px 内描边定边界，不加 30px 柔化内阴影
     const mvShadow = await evaluate(`(() => {
       const cs = getComputedStyle(document.querySelector('#mediaview'));
@@ -5659,6 +5776,8 @@ async function main() {
       })();
       // 拖选：Range 横跨文字层的 span，浏览器原生选区应拿到 PDF 里的文字
       let selText = '';
+      let lilacSelColor = '';
+      let lightSelColor = '';
       if (spans.length) {
         const r = document.createRange();
         const first = spans[0];
@@ -5670,6 +5789,15 @@ async function main() {
         sel.removeAllRanges();
         sel.addRange(r);
         selText = sel.toString().trim();
+        // 选中态 ::selection 的 color 必须保持透明：烟紫全局 ::selection 设了 color: var(--text)，
+        // 若渗进文本层会让透明字显形、与 canvas 字形错位叠加出重影
+        const root = document.documentElement;
+        const savedTheme = root.dataset.theme;
+        root.dataset.theme = 'lilac';
+        lilacSelColor = getComputedStyle(first, '::selection').color;
+        root.dataset.theme = 'light';
+        lightSelColor = getComputedStyle(first, '::selection').color;
+        root.dataset.theme = savedTheme;
       }
 
       // 文字层盖在画布之上：命中测试应拿到 span 而不是 canvas（否则鼠标拖不到文字）
@@ -5739,7 +5867,7 @@ async function main() {
       })();
       await T.closeTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
       return {
-        ready, diag, text, selText, spanColor, hitTag,
+        ready, diag, text, selText, spanColor, lilacSelColor, lightSelColor, hitTag,
         layerW, canvasW, layerFactor0, zoomReady, layerFactor1, oldDetached, after,
         outlineWithThumbs, outlineWithMd,
         thumbsIcon, thumbsMeta, pvBarBorder,
@@ -5756,6 +5884,8 @@ async function main() {
     eq(pdf.text, PDF_TEXT, '文字层文本与 PDF 内容一致');
     eq(pdf.selText, PDF_TEXT, '选中文字层的文本等于 PDF 文字（Ctrl+C 复制内容）');
     eq(pdf.spanColor, 'rgba(0, 0, 0, 0)', '文字层 span 透明（不重影，只负责选区）');
+    ok(pdf.lilacSelColor === 'rgba(0, 0, 0, 0)' && pdf.lightSelColor === 'rgba(0, 0, 0, 0)',
+      `PDF 选中态 ::selection 字色在烟紫与浅蓝下均透明（${pdf.lilacSelColor} / ${pdf.lightSelColor}）`);
     ok(Math.abs(pdf.layerW - pdf.canvasW) <= 1, `文字层宽与画布对齐（${pdf.layerW} vs ${pdf.canvasW}）`);
     eq(pdf.hitTag, 'span', '文字层盖在画布之上（命中测试为 span）');
     ok(pdf.zoomReady, '缩放后文字层按新比例重建');
@@ -6148,7 +6278,7 @@ async function main() {
         texts: texts(),
         links: q('.mm-link').length,
         meta: b.querySelector('.mm-meta').textContent,
-        metaColor: getComputedStyle(b.querySelector('.mm-meta')).color,
+        metaColor: (() => { const root = document.documentElement, saved = root.dataset.theme; root.dataset.theme = 'light'; const c = getComputedStyle(b.querySelector('.mm-meta')).color; root.dataset.theme = saved; return c; })(),
         sheetHidden: b.querySelector('.mm-sheet').hidden,
         sheetOpts: [...b.querySelectorAll('.mm-sheet option')].map((o) => o.textContent),
         toggleCount: q('.mm-toggle').length,
@@ -6159,10 +6289,16 @@ async function main() {
         rootVsChild: overlap(rectOf('CSS'), rectOf('选择器')),
         parentVsChild: overlap(rectOf('盒模型'), rectOf('margin')),
         leafOverlap: overlap(rectOf('margin'), rectOf('padding')),
-        nodeStyles: ['CSS', '盒模型', 'margin'].map((t) => {
-          const cs = getComputedStyle(nodeByText(t));
-          return [t, cs.borderTopColor, cs.fontWeight].join('|');
-        }),
+        nodeStyles: (() => {
+          const root = document.documentElement, saved = root.dataset.theme;
+          root.dataset.theme = 'light';   // 期望值基于浅色 --mm-* 令牌，显式锁定
+          const out = ['CSS', '盒模型', 'margin'].map((t) => {
+            const cs = getComputedStyle(nodeByText(t));
+            return [t, cs.borderTopColor, cs.fontWeight].join('|');
+          });
+          root.dataset.theme = saved;
+          return out;
+        })(),
         // 边框宽度会按设备像素对齐（DPR 1.5 下 3px 读到 2.66667px），记录原值由外层按 1 设备像素容差核对
         nodeBorderW: {
           dpr: window.devicePixelRatio || 1,
@@ -6174,7 +6310,7 @@ async function main() {
           const html = document.documentElement;
           const prev = html.getAttribute('data-theme');
           const out = {};
-          for (const th of ['light', 'dark', 'green', 'paper']) {
+          for (const th of ['light', 'dark', 'green', 'paper', 'lilac']) {
             html.setAttribute('data-theme', th);
             out[th] = {
               root: getComputedStyle(nodeByText('CSS')).borderTopColor,
@@ -6391,6 +6527,7 @@ async function main() {
       ['dark', { root: 'rgb(108, 155, 255)', l1: 'rgb(76, 107, 176)', child: 'rgb(78, 86, 98)' }],
       ['green', { root: 'rgb(47, 122, 79)', l1: 'rgb(111, 164, 133)', child: 'rgb(159, 182, 157)' }],
       ['paper', { root: 'rgb(154, 91, 30)', l1: 'rgb(191, 147, 87)', child: 'rgb(184, 165, 131)' }],
+      ['lilac', { root: 'rgb(133, 101, 188)', l1: 'rgb(183, 158, 219)', child: 'rgb(194, 190, 202)' }],
     ]) {
       eq(mind.first.bordersByTheme[th], exp, `${th} 主题脑图三层边框走专用 --mm-* 色值`);
     }
@@ -7210,6 +7347,410 @@ async function main() {
     ok(!docLoadingUi.mindDone.visible, '脑图就绪后隐藏加载状态');
     ok(!docLoadingUi.mindFastEver && !docLoadingUi.mindFastDone.visible,
       '小脑图全程不闪加载态，就绪后定时器不再露出');
+
+    /* ── 文件监听降级提示：一次性 toast + 按钮 title，不做常亮高亮 ───── */
+    console.log('\n[文件监听降级提示]');
+    await evaluate(`(async () => {
+      const T = await import('./js/tabs.js');
+      await T.openTab(${JSON.stringify(E2E_ROOT + '/readme.md')});
+    })()`);
+    await evaluate(`window.__E2E_WATCH_DEGRADE__ = true`);
+    const degradedUi = await evaluate(`(async () => {
+      const W = await import('./js/watch.js');
+      await W.watch(${JSON.stringify(E2E_ROOT + '/readme.md')});
+      const btn = document.querySelector('#btn-refresh');
+      const other = document.querySelector('#btn-search');
+      const cs = getComputedStyle(btn);
+      const oc = getComputedStyle(other);
+      return {
+        hasAlertClass: btn.classList.contains('is-alert'),
+        degradedFlag: btn.dataset.degraded,
+        title: btn.title,
+        bg: cs.backgroundColor,
+        color: cs.color,
+        otherBg: oc.backgroundColor,
+        otherColor: oc.color,
+        toast: document.querySelector('#toast').textContent,
+        toastHidden: document.querySelector('#toast').hidden,
+      };
+    })()`);
+    ok(!degradedUi.hasAlertClass && degradedUi.degradedFlag === '1', '降级只设状态标记，不加高亮 class');
+    ok(degradedUi.title === '自动刷新不可用，请按 F5 手动刷新', '降级仍保留悬浮 title 提示');
+    ok(degradedUi.bg === degradedUi.otherBg && degradedUi.color === degradedUi.otherColor,
+      '降级时刷新按钮渲染色与相邻顶栏按钮一致（无高亮底/变色）');
+    ok(!degradedUi.toastHidden && degradedUi.toast.includes('自动刷新不可用'), '降级仍弹出一次性提示');
+
+    /* ── 烟紫主题侧栏 hover / 选中态：靠明度加深、文字紫更沉稳，其余主题回退不变 ─── */
+    console.log('\n[烟紫侧栏状态]');
+    const sideUi = await evaluate(`(() => {
+      const root = document.documentElement;
+      const saved = root.dataset.theme;
+      const t = [...document.querySelectorAll('#tree .tnode')].find(n => !n.classList.contains('is-dim'))
+        || document.querySelector('#tree .tnode');
+      const o = document.querySelector('#outline .oitem');
+      const tActive = t.classList.contains('is-active');
+      const oActive = o.classList.contains('is-active');
+      const read = (theme, el) => {
+        root.dataset.theme = theme;
+        el.classList.add('is-active');
+        const cs = getComputedStyle(el);
+        return { bg: cs.backgroundColor, color: cs.color, border: cs.borderLeftColor };
+      };
+      const lilacTree = read('lilac', t);
+      const lilacOutline = read('lilac', o);
+      const lightTree = read('light', t);
+      const probe = document.createElement('a');
+      probe.textContent = 'x';
+      document.querySelector('#doc').appendChild(probe);
+      root.dataset.theme = 'lilac';
+      const lilacLink = getComputedStyle(probe).color;
+      const sideHover = getComputedStyle(root).getPropertyValue('--side-hover').trim();
+      const nb = document.querySelector('#netbar');
+      const ncs = getComputedStyle(nb);
+      const lilacNetbar = { bg: ncs.backgroundColor, border: ncs.borderBottomColor, fg: ncs.color };
+      root.dataset.theme = 'light';
+      const lightLink = getComputedStyle(probe).color;
+      const lncs = getComputedStyle(nb);
+      const lightNetbar = { bg: lncs.backgroundColor };
+      probe.remove();
+      root.dataset.theme = saved;
+      if (!tActive) t.classList.remove('is-active');
+      if (!oActive) o.classList.remove('is-active');
+      return { lilacTree, lilacOutline, lightTree, sideHover, lilacLink, lightLink, lilacNetbar, lightNetbar };
+    })()`);
+    ok(sideUi.lilacTree.bg === 'rgb(218, 213, 227)' && sideUi.lilacTree.color === 'rgb(92, 64, 136)',
+      '烟紫左目录选中：背景为 #DAD5E3、选中文字为 #5C4088');
+    ok(sideUi.lilacOutline.bg === 'rgb(218, 213, 227)' && sideUi.lilacOutline.color === 'rgb(92, 64, 136)'
+      && sideUi.lilacOutline.border === 'rgb(92, 64, 136)',
+      '烟紫大纲选中：背景与文字/左边框同目录栏一致');
+    ok(sideUi.lilacLink === 'rgb(120, 80, 192)' && sideUi.lightLink === 'rgb(47, 111, 237)',
+      '烟紫正文链接为更鲜明的 #7850C0，浅色链接回退原值');
+    ok(sideUi.lilacNetbar.bg === 'rgb(235, 228, 244)' && sideUi.lilacNetbar.border === 'rgb(142, 111, 188)'
+      && sideUi.lilacNetbar.fg === 'rgb(74, 50, 111)' && sideUi.lightNetbar.bg === 'rgb(234, 242, 254)',
+      '烟紫网络提示条底与边线加深为 #EBE4F4 / #8E6FBC，浅色不变');
+    ok(sideUi.sideHover.toLowerCase() === '#e6e3eb',
+      '烟紫侧栏 hover 令牌加深为 #E6E3EB（浅于选中背景）');
+    ok(sideUi.lightTree.bg === 'rgb(233, 240, 254)' && sideUi.lightTree.color === 'rgb(47, 111, 237)',
+      '浅色主题侧栏选中色回退原值，未受影响');
+
+    /* ── 提示条 X 按钮：浅色/烟紫 hover/active 用透底半透明灰，图标色不变 ─── */
+    console.log('\n[提示条 X 按钮]');
+    const closeUi = await evaluate(`(() => {
+      const root = document.documentElement;
+      const saved = root.dataset.theme;
+      const out = {};
+      for (const t of ['light', 'lilac', 'green']) {
+        root.dataset.theme = t;
+        const cs = getComputedStyle(root);
+        out[t] = {
+          hoverBg: cs.getPropertyValue('--netbar-close-hover-bg').trim(),
+          activeBg: cs.getPropertyValue('--netbar-close-active-bg').trim(),
+          dangerSoft: cs.getPropertyValue('--danger-soft').trim(),
+        };
+      }
+      root.dataset.theme = saved;
+      return out;
+    })()`);
+    ok(closeUi.light.hoverBg.includes('rgba(0, 0, 0') && closeUi.lilac.hoverBg === closeUi.light.hoverBg
+      && closeUi.lilac.activeBg === closeUi.light.activeBg && closeUi.lilac.hoverBg !== closeUi.lilac.activeBg,
+      '浅色与烟紫提示条 X 按钮 hover/active 统一为透底半透明灰，active 更深');
+    ok(closeUi.green.hoverBg === closeUi.green.dangerSoft && closeUi.green.activeBg === closeUi.green.dangerSoft,
+      '其余主题仍回退淡红背景，未受影响');
+
+    /* ── 脑图连线：五套主题统一加粗 ─── */
+    console.log('\n[脑图连线]');
+    const mmLine = await evaluate(`(() => {
+      const root = document.documentElement;
+      const saved = root.dataset.theme;
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('class', 'mm-link');
+      (document.querySelector('#mindview .mm-links') || document.body).appendChild(p);
+      const out = {};
+      for (const t of ['light', 'dark', 'green', 'paper', 'lilac']) {
+        root.dataset.theme = t;
+        const cs = getComputedStyle(p);
+        out[t] = { w: cs.strokeWidth, o: cs.strokeOpacity };
+      }
+      p.remove();
+      root.dataset.theme = saved;
+      return out;
+    })()`);
+    ok(Object.values(mmLine).every(v => v.w === '2.4px'), '五套主题脑图连线统一加粗到 2.4px');
+    ok(mmLine.light.o === '0.55' && mmLine.dark.o === '0.68'
+      && mmLine.green.o === '0.55' && mmLine.paper.o === '0.55' && mmLine.lilac.o === '0.55',
+      '连线透明度浅色系 0.55、深色 0.68');
+
+    /* ── 标签选中顶条：五套主题统一 3px，烟紫图标渐变 ─── */
+    console.log('\n[标签顶条]');
+    const tabUi = await evaluate(`(() => {
+      const root = document.documentElement;
+      const saved = root.dataset.theme;
+      const host = document.querySelector('#tabs') || document.body;
+      const tab = document.querySelector('.tab') || host.appendChild(document.createElement('div'));
+      const hadActive = tab.classList.contains('is-active');
+      tab.classList.add('is-active');
+      const read = (t) => {
+        root.dataset.theme = t;
+        const cs = getComputedStyle(tab);
+        const bf = getComputedStyle(tab, '::before');
+        return { shadow: cs.boxShadow, bfContent: bf.content, bfH: bf.height,
+          bfBg: bf.backgroundImage, bfColor: bf.backgroundColor };
+      };
+      const out = {};
+      for (const t of ['light', 'dark', 'green', 'paper', 'lilac']) out[t] = read(t);
+      root.dataset.theme = saved;
+      if (!hadActive) tab.classList.remove('is-active');
+      return out;
+    })()`);
+    ok(['light', 'dark', 'green', 'paper', 'lilac'].every(t =>
+      tabUi[t].shadow === 'none' && tabUi[t].bfH === '3px' && tabUi[t].bfContent !== 'none'),
+      '五套主题标签选中顶条统一为 3px ::before，2px 实线阴影已移除');
+    ok(tabUi.light.bfBg.includes('linear-gradient') && tabUi.light.bfBg.includes('75, 128, 232')
+      && tabUi.light.bfBg.includes('169, 196, 242'),
+      '浅色顶条改为柔蓝渐变，弱化纯蓝硬感');
+    ok(tabUi.dark.bfBg.includes('linear-gradient') && tabUi.dark.bfBg.includes('120, 160, 250')
+      && tabUi.dark.bfBg.includes('160, 130, 228')
+      && tabUi.green.bfBg.includes('linear-gradient') && tabUi.green.bfBg.includes('74, 139, 98')
+      && tabUi.green.bfBg.includes('162, 195, 174')
+      && tabUi.paper.bfBg.includes('linear-gradient') && tabUi.paper.bfBg.includes('171, 113, 64')
+      && tabUi.paper.bfBg.includes('220, 190, 161'),
+      '深色/护眼绿/暖纸顶条均为同色相柔化渐变');
+    ok(tabUi.lilac.bfBg.includes('linear-gradient') && tabUi.lilac.bfBg.includes('163, 138, 212'),
+      '烟紫顶条仍为 3px 图标渐变线');
+
+    /* ── 烟紫空状态「打开文件」大按钮：图标同款渐变，弹窗按钮与其它主题不变 ─── */
+    console.log('\n[空状态主按钮]');
+    const emptyBtnUi = await evaluate(`(() => {
+      const root = document.documentElement;
+      const saved = root.dataset.theme;
+      const host = document.querySelector('#empty');
+      const b = document.createElement('button');
+      b.className = 'btn-primary';
+      host.appendChild(b);
+      const d = document.createElement('button');
+      d.className = 'btn-primary';
+      document.body.appendChild(d);
+      const read = (t) => {
+        root.dataset.theme = t;
+        const cs = getComputedStyle(b);
+        return { bg: cs.backgroundImage, color: cs.backgroundColor };
+      };
+      const lilac = read('lilac');
+      const light = read('light');
+      root.dataset.theme = 'lilac';
+      const dialogBg = getComputedStyle(d).backgroundImage;
+      root.dataset.theme = saved;
+      b.remove(); d.remove();
+      return { lilac, light, dialogBg };
+    })()`);
+    ok(emptyBtnUi.lilac.bg.includes('linear-gradient') && emptyBtnUi.lilac.bg.includes('120deg')
+      && emptyBtnUi.lilac.bg.includes('163, 138, 212') && emptyBtnUi.lilac.bg.includes('223, 169, 203'),
+      '烟紫空状态主按钮为图标同款紫→藕粉渐变（120deg 偏右下）');
+    ok(emptyBtnUi.light.bg === 'none' && emptyBtnUi.light.color === 'rgb(47, 111, 237)'
+      && emptyBtnUi.dialogBg === 'none',
+      '浅色空状态按钮与烟紫弹窗确认按钮仍为 --accent 纯色');
+
+    /* ── Markdown 一级标题下间距：在 .6em 基础上再 +10px ── */
+    console.log('\n[一级标题下间距]');
+    const h1Gap = await evaluate(`(() => {
+      const h1 = document.querySelector('#doc h1');
+      if (!h1) return null;
+      const cs = getComputedStyle(h1);
+      return { mb: parseFloat(cs.marginBottom), fs: parseFloat(cs.fontSize) };
+    })()`);
+    ok(h1Gap && Math.abs(h1Gap.mb - (h1Gap.fs * 0.6 + 10)) < 0.6,
+      'MD 一级标题下间距为 .6em + 10px（真实 computed 值）');
+
+    /* ── 目录行展开选中态：与文件行分开处理 ───────────────── */
+    console.log('\n[目录行展开选中态]');
+    const DIRSEL_ROOT = 'C:/e2e-dirsel';
+    const DIRSEL_ENTRIES = [
+      { path: DIRSEL_ROOT + '/A/B/deep.md', rel: 'A/B/deep.md', size: 2, mtime: 1 },
+      { path: DIRSEL_ROOT + '/A/sibling.md', rel: 'A/sibling.md', size: 2, mtime: 1 },
+      { path: DIRSEL_ROOT + '/root.md', rel: 'root.md', size: 2, mtime: 1 },
+    ];
+    await evaluate(`(() => {
+      window.__E2E_SCAN_OVERRIDE__ = {
+        'c:/e2e-dirsel': { truncated: false, skipped_dirs: 0, entries: ${JSON.stringify(DIRSEL_ENTRIES)} }
+      };
+    })()`);
+    await evaluate(`(async () => {
+      const T = await import('./js/tree.js');
+      await T.loadFolder(${JSON.stringify(DIRSEL_ROOT)});
+    })()`);
+
+    const dirSelState = async () => await evaluate(`(() => {
+      const box = document.querySelector('#tree');
+      const nodes = [...box.querySelectorAll('.tnode.is-dir.is-selected')];
+      const cs = nodes.length ? getComputedStyle(nodes[0]) : null;
+      return {
+        keys: nodes.map((n) => n.dataset.dir),
+        bg: cs ? cs.backgroundColor : null,
+        outline: cs ? cs.outlineStyle + ' ' + cs.outlineWidth : null,
+      };
+    })()`);
+    const clickDirRow = async (name) => await evaluate(`(() => {
+      const d = [...document.querySelectorAll('#tree .tnode.is-dir')]
+        .find((x) => x.querySelector('.tname').textContent === ${JSON.stringify(name)});
+      if (d) d.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`);
+    const clickFileRow = async (suffix) => await evaluate(`(() => {
+      const f = [...document.querySelectorAll('#tree [data-file]')]
+        .find((x) => x.dataset.file.endsWith(${JSON.stringify(suffix)}));
+      if (f) f.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`);
+    const moveAway = async () => {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+      await sleep(80);
+    };
+    const opaque = (bg) => bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+    const sideHoverBg = await evaluate(`(() => {
+      const el = document.createElement('div');
+      el.style.background = 'var(--side-hover, var(--hover))';
+      document.body.appendChild(el);
+      const bg = getComputedStyle(el).backgroundColor;
+      el.remove();
+      return bg;
+    })()`);
+
+    await moveAway();
+    eq((await dirSelState()).keys.length, 0, '初始无目录选中态');
+
+    await clickDirRow('A');
+    await moveAway();
+    let ds = await dirSelState();
+    ok(ds.keys.length === 1 && ds.keys[0] === 'A', '单击展开一级目录 A 后 A 获得选中态');
+    ok(opaque(ds.bg) && ds.bg === sideHoverBg && ds.outline.startsWith('solid') && parseFloat(ds.outline.split(' ')[1]) > 0,
+      `目录 A 移开鼠标后保留浅一档底色（--side-hover）与边框（computed: ${ds.bg} / ${ds.outline}）`);
+
+    await clickDirRow('B');
+    await moveAway();
+    ds = await dirSelState();
+    ok(ds.keys.length === 1 && ds.keys[0] === 'A/B',
+      '展开二级目录 B 后 B 获得选中态、A 失去（单选、最内层）');
+    ok(opaque(ds.bg) && ds.outline.startsWith('solid') && parseFloat(ds.outline.split(' ')[1]) > 0,
+      '目录 B 移开鼠标后仍有底色与边框');
+
+    await clickFileRow('A/B/deep.md');
+    await moveAway();
+    ds = await dirSelState();
+    ok(ds.keys.length === 1 && ds.keys[0] === 'A/B', '点击 B 下子文件时 B 保持选中态');
+    eq(await evaluate(`(() => {
+      const f = [...document.querySelectorAll('#tree [data-file]')]
+        .find((x) => x.dataset.file.endsWith('A/B/deep.md'));
+      const bg = getComputedStyle(f).backgroundColor;
+      return bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
+    })()`), true, '子文件行单击移开鼠标后自身无持久底色（文件行仍靠 hover 显色）');
+    eq(await evaluate(`getComputedStyle(document.querySelector('#tree [data-file]')).userSelect`),
+      'none', '目录树行禁用文本选中');
+
+    // 真实鼠标沿文件标题拖动：不应划出文字选区（双击选词同理）
+    const dragRow = await evaluate(`(() => {
+      const r = [...document.querySelectorAll('#tree [data-file]')]
+        .find((x) => x.dataset.file.endsWith('A/B/deep.md'))
+        .querySelector('.tname').getBoundingClientRect();
+      return { x1: Math.round(r.left + 2), x2: Math.round(r.right - 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dragRow.x1, y: dragRow.y, button: 'left', clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dragRow.x2, y: dragRow.y, button: 'left', buttons: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dragRow.x2, y: dragRow.y, button: 'left', clickCount: 1 });
+    await sleep(60);
+    eq(await evaluate(`window.getSelection().toString()`), '', '拖动文件标题不会选中文字');
+
+    await clickFileRow('A/sibling.md');
+    await moveAway();
+    ds = await dirSelState();
+    ok(ds.keys.length === 1 && ds.keys[0] === 'A',
+      '点击 A 直属同级文件行后 A 获得选中态、B 失去');
+
+    await clickFileRow('root.md');
+    await moveAway();
+    eq((await dirSelState()).keys.length, 0, '点击根级文件后目录选中态清空');
+
+    // 折叠清空、不回退父目录（此时 A、B 均展开；收起 A 会让 B 行消失，
+    // 再展开 A 时 B 的 expanded 可能仍在，所以先按实际状态把 B 收起再展开）
+    await clickDirRow('A');
+    await clickDirRow('A');
+    const bWasOpen = await evaluate(`(() => {
+      const b = [...document.querySelectorAll('#tree .tnode.is-dir')].find((n) => n.dataset.dir === 'A/B');
+      return b ? b.classList.contains('is-open') : false;
+    })()`);
+    if (bWasOpen) await clickDirRow('B');
+    await clickDirRow('B');
+    await moveAway();
+    eq((await dirSelState()).keys[0], 'A/B', '重新展开 A→B 后选中态在 B');
+    await clickDirRow('B');
+    await moveAway();
+    eq((await dirSelState()).keys.length, 0, '折叠 B 后选中态直接清空、不回退到 A');
+
+    await evaluate(`delete window.__E2E_SCAN_OVERRIDE__`);
+    await evaluate(`(async () => {
+      const T = await import('./js/tree.js');
+      await T.loadFolder(${JSON.stringify(E2E_ROOT)});
+    })()`);
+
+    // 内置页自动收起左目录栏：只在没有任何文档标签打开时收起
+    const setTreeCollapsed = (v) => evaluate(`(async () => {
+      const T = await import('./js/tree.js');
+      T.setCollapsed(${v});
+    })()`);
+    const sidebarStateNow = () => evaluate(`(() => {
+      const sb = document.querySelector('#sidebar');
+      const btn = document.querySelector('#btn-tree');
+      return {
+        collapsed: sb.classList.contains('is-collapsed'),
+        w: Math.round(sb.getBoundingClientRect().width),
+        btnOff: btn.classList.contains('is-off'),
+        icon: btn.querySelector('use').getAttribute('href'),
+      };
+    })()`);
+    // 场景 A：没有任何文档标签（只有内置页）→ 打开四个内置页都自动收起
+    await evaluate(`(async () => {
+      const Tabs = await import('./js/tabs.js');
+      await Tabs.closeAllTabs();
+    })()`);
+    for (const key of ['about', 'guide', 'release', 'disclaimer']) {
+      await setTreeCollapsed(false);
+      await waitFor(`!document.querySelector('#sidebar').classList.contains('is-collapsed')`, '前置：左目录栏展开');
+      await evaluate(`document.querySelector('[data-help="${key}"]').click()`);
+      await waitFor(
+        `document.querySelector('#tabs .tab.is-active')?.dataset.tab === 'builtin:${key}'`,
+        `内置页 ${key} 激活`,
+      );
+      await waitFor(
+        `Math.round(document.querySelector('#sidebar').getBoundingClientRect().width) === 0`,
+        `内置页 ${key} 左目录栏收起`,
+      );
+      const s = await sidebarStateNow();
+      ok(s.collapsed && s.w === 0 && s.btnOff && s.icon === '#i-tree-collapsed',
+        `无文档标签时打开内置页 ${key}，左目录栏自动收起（宽度 0、按钮图标同步）`);
+    }
+    // 场景 B：已有文档标签打开 → 打开/切到内置页不收起，切回文档标签左栏仍在
+    await evaluate(`(async () => {
+      const Tabs = await import('./js/tabs.js');
+      await Tabs.openTab(${JSON.stringify(`${E2E_ROOT}\\readme.md`)});
+    })()`);
+    await waitFor(
+      `document.querySelector('#tabs .tab.is-active')?.dataset.tab !== null && !document.querySelector('#tabs .tab.is-active')?.dataset.tab.startsWith('builtin:')`,
+      '文档标签打开',
+    );
+    await setTreeCollapsed(false);
+    await evaluate(`document.querySelector('[data-help="about"]').click()`);
+    await waitFor(`document.querySelector('#tabs .tab.is-active')?.dataset.tab === 'builtin:about'`, '已有文档标签时切到关于我们');
+    const withDocSs = await sidebarStateNow();
+    ok(!withDocSs.collapsed && withDocSs.w > 0 && !withDocSs.btnOff,
+      '已有文档标签打开时，打开内置页不自动收起左目录栏');
+    await evaluate(`(() => {
+      const t = [...document.querySelectorAll('#tabs .tab[data-tab]')]
+        .find((x) => !x.dataset.tab.startsWith('builtin:'));
+      if (t) t.click();
+    })()`);
+    await waitFor(
+      `!document.querySelector('#tabs .tab.is-active')?.dataset.tab.startsWith('builtin:')`,
+      '切回普通文档标签',
+    );
+    const normalSs = await sidebarStateNow();
+    ok(!normalSs.collapsed && normalSs.w > 0, '切回普通文档标签时左目录栏保持展开');
 
     console.log(`\n结果：${pass} 通过，${fail} 失败`);
     return fail ? 1 : 0;

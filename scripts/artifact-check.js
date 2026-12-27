@@ -27,14 +27,29 @@ const UNINSTALL_GUARD_EXEDIR_MARK = '$EXEDIR != $INSTDIR';
 const NOTICES_FILE = 'THIRD-PARTY-NOTICES.txt';
 
 /**
- * 安装界面显示名。只改 NSIS 文案，不改 productName：后者还决定安装目录、卸载登记、
- * 快捷方式、安装包文件名与文件关联 ProgID，改它会让老用户升级变成"新装"。
- * 这两条 LangString 必须在 MUI_LANGUAGE 之后 include 的自定义语言文件里覆盖，
- * 它们分别被 NSIS 内置的标题栏 "$(^Name) 安装" 与欢迎 / 许可证 / 完成页的 "$(^NameDA)" 引用。
+ * 产品身份锚：tauri.conf.json 的 productName 决定安装目录、卸载登记、开始菜单快捷方式、
+ * 安装包文件名与 exe 版本资源的 ProductName / FileDescription。固定为英文名不动，
+ * 中文显示名交给安装界面 ^Name / ^NameDA 与「打开方式」FriendlyAppName，
+ * 这样中英文版共用同一套安装身份，改显示语言不会连带改安装包名与升级路径。
+ */
+const PRODUCT_IDENTITY_NAME = 'QingmiaoReader';
+
+/**
+ * 安装界面显示名：在 MUI_LANGUAGE 之后 include 的自定义语言文件里覆盖 NSIS 内置字符串，
+ * 分别被标题栏 "$(^Name) 安装" 与欢迎 / 许可证 / 完成页的 "$(^NameDA)" 引用。
  */
 const INSTALLER_DISPLAY_NAME = '轻瞄阅读器';
 const NAME_LANG_MARK = `LangString ^Name \${LANG_SIMPCHINESE} "${INSTALLER_DISPLAY_NAME}"`;
 const NAME_DA_LANG_MARK = `LangString ^NameDA \${LANG_SIMPCHINESE} "${INSTALLER_DISPLAY_NAME}"`;
+
+/**
+ * Windows「打开方式」/「默认应用」界面显示的应用友好名：写在 Applications\qingmiaoreader.exe，
+ * 优先级高于 exe 版本资源的 FileDescription；与 DefaultIcon 同键，图标路径不变，
+ * 也不影响 productName / 安装包名 / 安装目录 / 卸载登记，便于按语言切换显示名。
+ * 卸载时仅当值完全一致才删，避免误删其它程序写的值。
+ */
+const FRIENDLY_APP_NAME_MARK = 'WriteRegStr SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe" "FriendlyAppName" "轻瞄阅读器"';
+const FRIENDLY_APP_NAME_CLEAN_MARK = 'ReadRegStr $R5 SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe" "FriendlyAppName"';
 
 /**
  * 安装钩子源文件（src-tauri/nsis/installer-hooks.nsh）的宏标记。
@@ -237,6 +252,7 @@ const UI_ALLOWED = ['index.html', 'traymenu.html', 'traymenu.js', 'styles.css', 
  * @param {string|null} input.hookText    src-tauri/nsis/installer-hooks.nsh 内容；钩子宏体在这里，
  *                                       installer.nsi 只有 !include 引用，判定钩子必须读它
  * @param {string|null} input.langText    src-tauri/nsis/SimpChinese.nsh 内容；安装界面显示名在这里覆盖
+ * @param {string|null} input.productName tauri.conf.json 的 productName；决定安装目录 / 卸载项 / 快捷方式 / exe 属性
  * @param {string|null} input.noticesText THIRD-PARTY-NOTICES.txt 内容；null 表示文件不存在
  * @param {string[]|null} input.resources tauri.conf.json 的 bundle.resources；null 表示读不到
  * @param {string[]|null} input.filetypeIcons src-tauri/icons/filetype/ 下实际存在的 .ico 文件名；null 表示目录读不到
@@ -250,7 +266,7 @@ function checkArtifacts(input) {
   const {
     version, files = [], sizeMB = null, fileVersion = null,
     nsiText: nsiRaw = null, hookText: hookRaw = null, langText: langRaw = null,
-    noticesText: noticesRaw = null, resources = null,
+    noticesText: noticesRaw = null, resources = null, productName = null,
     cssText: cssRaw = null, acceleratorKeys = null, uiEntries = null, filetypeIcons = null,
   } = input;
   // Windows 检出（core.autocrlf）读到的文本是 CRLF，而标记按 LF 编写且部分带尾随换行
@@ -347,13 +363,15 @@ function checkArtifacts(input) {
     }
 
     // 5b) 分类 ProgID：DefaultIcon 指向随包图标 + 每个扩展名登记「打开方式」候选 + 卸载清理
-    //     + 未知类型兜底图标。
+    //     + 未知类型兜底图标 + 「打开方式」中文友好应用名（FriendlyAppName）。
     //     缺任何一环，用户从「打开方式」选轻瞄后记录的仍是按 exe 共用的 Applications ProgID，
     //     图标回退 icon.ico；或卸载后留下指向不存在 ProgID 的候选。
     {
       const missing = [];
       if (!hookText.includes(FALLBACK_ICON_MARK)) missing.push('Applications 兜底图标');
       if (!hookText.includes(FALLBACK_ICON_CLEAN_MARK)) missing.push('Applications 兜底图标清理');
+      if (!hookText.includes(FRIENDLY_APP_NAME_MARK)) missing.push('打开方式友好应用名');
+      if (!hookText.includes(FRIENDLY_APP_NAME_CLEAN_MARK)) missing.push('打开方式友好应用名卸载清理');
       if (!hookText.includes(AUTOFILE_ICON_MACRO_MARK)) missing.push('auto_file 兜底宏');
       if (!hookText.includes(AUTOFILE_CLEAN_MACRO_MARK)) missing.push('auto_file 兜底清理宏');
       if (!hookText.includes(AUTOFILE_ICON_BODY_MARK)) missing.push('auto_file 类别图标写入');
@@ -394,9 +412,18 @@ function checkArtifacts(input) {
     }
   }
 
-  // 6b) 安装界面显示名：productName 仍用于目录 / 卸载项 / 快捷方式 / ProgID，
-  //     只在自定义语言文件里覆盖 NSIS 的 ^Name / ^NameDA。少了任一条，
-  //     标题栏或欢迎页就会退回 QingMiaoReader，而这在装完之前看不出来。
+  // 6b) 产品身份锚与安装界面显示名：productName 决定安装目录 / 卸载登记 / 快捷方式 /
+  //     安装包名 / exe 版本资源，必须固定为英文身份锚；中文显示名由自定义语言文件的
+  //     ^Name / ^NameDA 与 5b 的 FriendlyAppName 承担，改显示语言不连带改安装身份。
+  if (productName === null) {
+    warnings.push('读不到 tauri.conf.json 的 productName，跳过产品身份校验');
+  } else if (productName !== PRODUCT_IDENTITY_NAME) {
+    errors.push(
+      `productName 为「${productName}」：会连带改变安装包名 / 安装目录 / 卸载登记 / 快捷方式 / exe 属性，应固定为「${PRODUCT_IDENTITY_NAME}」；中文显示名请通过 FriendlyAppName 与安装界面语言文件实现`
+    );
+  } else {
+    notes.push(`productName 保持「${PRODUCT_IDENTITY_NAME}」（安装身份锚不变）`);
+  }
   if (langText === null) {
     warnings.push('读不到自定义语言文件，跳过安装界面显示名校验');
   } else if (!langText.includes(NAME_LANG_MARK) || !langText.includes(NAME_DA_LANG_MARK)) {
@@ -404,7 +431,7 @@ function checkArtifacts(input) {
       `自定义语言文件未把 ^Name / ^NameDA 覆盖为「${INSTALLER_DISPLAY_NAME}」：安装界面会显示 productName`
     );
   } else {
-    notes.push(`安装界面显示名为「${INSTALLER_DISPLAY_NAME}」（productName 不变）`);
+    notes.push(`安装界面显示名为「${INSTALLER_DISPLAY_NAME}」`);
   }
 
   // 7) bundle.resources 配置项：与 6) 独立——配置漏了，nsi 里自然也没有，
@@ -528,6 +555,7 @@ module.exports = {
   AUTOFILE_ICON_CALL_MARKS, AUTOFILE_CLEAN_CALL_MARKS, AUTOFILE_EXTS,
   filetypeIconPath, filetypeIconResource,
   catDefaultIconMark, catCommandMark, catOpenWithMark, catOpenWithCleanMark, catKeyCleanMark,
-  INSTALLER_DISPLAY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
+  INSTALLER_DISPLAY_NAME, PRODUCT_IDENTITY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
+  FRIENDLY_APP_NAME_MARK, FRIENDLY_APP_NAME_CLEAN_MARK,
   RESERVED_FONT_NAMES, UI_ALLOWED,
 };

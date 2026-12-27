@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="lilac">
 <head>
   <meta charset="utf-8">
   <title>轻瞄阅读器</title>
@@ -72,8 +72,8 @@
 
   <div id="app">
     <header id="topbar">
-      <button id="btn-tree" class="tb-btn" title="收起 / 展开目录树（Ctrl+B）" aria-label="收起或展开目录树">
-        <svg class="ico"><use href="#i-tree"/></svg>
+      <button id="btn-tree" class="tb-btn is-off" title="展开目录树（Ctrl+B）" aria-label="收起或展开目录树">
+        <svg class="ico"><use href="#i-tree-collapsed"/></svg>
       </button>
       <span class="tb-sep" aria-hidden="true"></span>
       <button id="btn-open" class="tb-btn" title="打开文件夹" aria-label="打开文件夹">
@@ -121,7 +121,8 @@
     </header>
 
     <div id="body">
-      <aside id="sidebar">
+      <!-- 首帧即收起：DEFAULT_SETTINGS.treeCollapsed = true；存档要求展开时启动脚本瞬时切换（禁过渡），避免「先展开再收起」闪烁 -->
+      <aside id="sidebar" class="is-collapsed">
         <div class="tree-filter">
           <div class="filter-row">
             <div class="filter-wrap">

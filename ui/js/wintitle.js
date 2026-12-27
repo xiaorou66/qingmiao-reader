@@ -23,7 +23,7 @@ let lastKey = null;
 export function syncWindowTitle(tab) {
   const isImg = !!(tab && tab.path && isImage(tab.path));
   const name = tab && tab.title ? String(tab.title) : '';
-  const text = isImg ? `${IMAGE_TITLE} — 轻瞄` : (name ? `${name} — 轻瞄` : APP_TITLE);
+  const text = isImg ? `${IMAGE_TITLE} — 轻瞄阅读器` : (name ? `${name} — 轻瞄阅读器` : APP_TITLE);
 
   if (typeof document !== 'undefined' && document.title !== text) {
     document.title = text;

@@ -1389,7 +1389,7 @@ fn set_webview_memory_level(
     .map_err(|e| e.to_string())
 }
 
-/// 内置帮助文档目录：关于轻瞄 / 帮助中心 / 更新日志 / 免责声明四份 md 与 img/ 图片。
+/// 内置帮助文档目录：关于我们 / 帮助中心 / 更新日志 / 免责声明四份 md 与 img/ 图片。
 /// 打包态在资源目录（bundle.resources 带进来的 resources/help）；开发态优先用源码
 /// `src-tauri/resources/help`，改完 md 切回帮助页就能看到新内容，不必重新编译。
 /// 前端拿到目录后与普通文档一样走 read_text 与相对图片解析（imagesrc 协议）。

@@ -934,6 +934,13 @@ export async function activateTab(path, followRoot = true) {
   saveState();
 }
 
+/** 打开文件的统一入口：成功后通知目录栏同步展开；会话恢复走 activateTab，不经过这里。 */
+export async function openTab(rawPath, root = state.session.root) {
+  const ok = await doOpenTab(rawPath, root);
+  if (ok && hooks.onFileOpened) hooks.onFileOpened();
+  return ok;
+}
+
 /**
  * 打开文档：已打开则激活已有标签，不占新名额。
  * @param {string} rawPath 文件路径
@@ -941,7 +948,7 @@ export async function activateTab(path, followRoot = true) {
  *   由 openFileWithRoot 传入目标文件所在目录，这样「先过打开闸门、再加载目录」也能
  *   让 activateTab 把左树切到正确目录（超限文件被拒时不会提前扫描它所在目录）。
  */
-export async function openTab(rawPath, root = state.session.root) {
+async function doOpenTab(rawPath, root = state.session.root) {
   // 存进标签的路径统一成正斜杠：标签是路径比较的中心，写法一乱全盘失配
   const path = toFwdPath(rawPath);
   const existing = findTab(path);
@@ -1062,7 +1069,7 @@ export async function openTab(rawPath, root = state.session.root) {
   return true;
 }
 
-/** 打开内置帮助页（关于轻瞄 / 帮助中心 / 更新日志）：已开则激活，不占文档名额。 */
+/** 打开内置帮助页（关于我们 / 帮助中心 / 更新日志）：已开则激活，不占文档名额。 */
 export async function openHelpPage(key) {
   const page = HELP_PAGES.find((p) => p.key === key);
   if (!page) return false;
