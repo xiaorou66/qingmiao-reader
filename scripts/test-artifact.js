@@ -5,7 +5,7 @@ const {
   checkArtifacts, fontFaceFamilies,
   MIN_SIZE_MB, NOTICES_FILE,
   POSTINSTALL_HOOK_MARK, PREUNINSTALL_HOOK_MARK,
-  UNINSTALL_HOOK_MARK, UNINSTALL_GUARD_CLEAR_MARK, UNINSTALL_GUARD_INPLACE_MARK, UNINSTALL_GUARD_UPDATE_MARK, UNINSTALL_GUARD_EXEDIR_MARK,
+  UNINSTALL_FORCE_DELETE_MARK, UNINSTALL_GUARD_CLEAR_MARK, UNINSTALL_GUARD_UPDATE_MARK,
   CATEGORY_PROGIDS, FILETYPE_ICONS,
   FALLBACK_ICON_MARK, FALLBACK_ICON_CLEAN_MARK,
   AUTOFILE_ICON_MACRO_MARK, AUTOFILE_CLEAN_MACRO_MARK,
@@ -14,6 +14,11 @@ const {
   filetypeIconPath, filetypeIconResource,
   catDefaultIconMark, catCommandMark, catOpenWithMark, catOpenWithCleanMark, catKeyCleanMark,
   INSTALLER_DISPLAY_NAME, PRODUCT_IDENTITY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
+  DISPLAY_NAME_DEFINE_MARK, PUBLISHER_DEFINE_MARK, PUBLISHER_OVERRIDE_MARK, DISPLAY_NAME_OVERRIDE_MARK,
+  PREFINISHPAGE_HOOK_MARK, FINISH_DESKTOP_FN_MARK,
+  MIGRATE_SHORTCUT_MACRO_MARK, MIGRATE_DESKTOP_MARK, MIGRATE_STARTMENU_MARK,
+  SHORTCUT_TARGET_MACRO_MARK, SHORTCUT_TARGET_USE_MARK,
+  DELETE_SHORTCUT_MACRO_MARK, DELETE_DESKTOP_MARK, DELETE_STARTMENU_MARK,
   FRIENDLY_APP_NAME_MARK, FRIENDLY_APP_NAME_CLEAN_MARK,
   UI_ALLOWED,
 } = require('./artifact-check');
@@ -55,23 +60,28 @@ const CAT_CLEAN_LINES = CATEGORY_PROGIDS.map((c) => [
 ].join('\n')).join('\n');
 
 const HOOK_OK = '!include "installer-hooks.nsh"\n'
+  + `${DISPLAY_NAME_DEFINE_MARK}\n${PUBLISHER_DEFINE_MARK}\n`
+  + `${SHORTCUT_TARGET_MACRO_MARK}SHORTCUT OUTVAR\n!macroend\n`
+  + `${MIGRATE_SHORTCUT_MACRO_MARK}DIR\n  ${SHORTCUT_TARGET_USE_MARK}\n!macroend\n`
+  + `${DELETE_SHORTCUT_MACRO_MARK}DIR\n!macroend\n`
+  + `!macro ${PREFINISHPAGE_HOOK_MARK.slice(7)}\n  ${FINISH_DESKTOP_FN_MARK}\n!macroend\n`
   + AUTOFILE_ICON_MACRO_MARK + 'EXT ICON\n  WriteRegStr HKCU "Software\\Classes\\${EXT}_auto_file\\DefaultIcon" "" "' + AUTOFILE_ICON_BODY_MARK + '"\n  ClearErrors\n!macroend\n'
   + AUTOFILE_CLEAN_MACRO_MARK + 'EXT ICON\n  ReadRegStr $R5 HKCU "Software\\Classes\\${EXT}_auto_file\\DefaultIcon" ""\n  ' + AUTOFILE_CLEAN_LEGACY_MARK + '\n  ${EndIf}\n  ClearErrors\n!macroend\n'
   + `!macro ${POSTINSTALL_HOOK_MARK.slice(7)}\n`
   + `  ${CAT_LINES}\n`
   + `  ${FALLBACK_ICON_MARK}\n`
   + `  ${FRIENDLY_APP_NAME_MARK}\n`
+  + `  ${DISPLAY_NAME_OVERRIDE_MARK}\n  ${PUBLISHER_OVERRIDE_MARK}\n`
+  + `  ${MIGRATE_STARTMENU_MARK}\n  ${MIGRATE_DESKTOP_MARK}\n`
   + AUTOFILE_ICON_CALL_MARKS.map((m) => '  ' + m).join('')
   + '!macroend\n'
   + `!macro ${PREUNINSTALL_HOOK_MARK.slice(7)}\n`
-  + `  ${UNINSTALL_GUARD_INPLACE_MARK}\n`
   + `  ${UNINSTALL_GUARD_UPDATE_MARK}\n`
   + `  ${UNINSTALL_GUARD_CLEAR_MARK}\n`
-  + `  ${UNINSTALL_GUARD_EXEDIR_MARK}\n`
-  + `  ${UNINSTALL_HOOK_MARK}\n`
   + `  ${CAT_CLEAN_LINES}\n`
   + `  ${FALLBACK_ICON_CLEAN_MARK}\n`
   + `  ${FRIENDLY_APP_NAME_CLEAN_MARK}\n`
+  + `  ${DELETE_STARTMENU_MARK}\n  ${DELETE_DESKTOP_MARK}\n`
   + AUTOFILE_CLEAN_CALL_MARKS.map((m) => '  ' + m).join('')
   + '!macroend';
 
@@ -113,7 +123,7 @@ console.log('\n[产物断言]');
 let r = checkArtifacts(base());
 eq(r.errors, [], '全部正常：无错误');
 eq(r.warnings, [], '全部正常：无告警');
-eq(r.notes.length, 15, '全部正常：十五项检查都留下了通过记录');
+eq(r.notes.length, 18, '全部正常：十八项检查都留下了通过记录');
 
 r = checkArtifacts(base({ files: ['QingMiaoReader_0.1.6_x64.nsis.zip'] }));
 eq(r.errors.length, 1, '缺少 exe 安装包 → 1 条错误');
@@ -160,48 +170,37 @@ r = checkArtifacts(base({
 eq(r.errors.length, 1, 'POSTINSTALL 宏未定义 → 1 条错误');
 eq(/NSIS_HOOK_POSTINSTALL/.test(r.errors[0]), true, '错误信息指明缺哪个宏');
 
-// 卸载钩子缺少升级保护：覆盖安装会先调用旧卸载器，无条件清数据会删掉收藏夹
+// 卸载勾选：应用数据是否删除只由确认页勾选决定——钩子不得在勾选框之外强制置 1
 r = checkArtifacts(base({
-  hookText: HOOK_OK.split(UNINSTALL_GUARD_INPLACE_MARK).join('SOMETHING_ELSE'),
+  hookText: HOOK_OK.replace(
+    `  ${UNINSTALL_GUARD_UPDATE_MARK}\n`,
+    `  ${UNINSTALL_FORCE_DELETE_MARK}\n  ${UNINSTALL_GUARD_UPDATE_MARK}\n`
+  ),
 }));
-eq(r.errors.length, 1, '卸载钩子未排除安装器原地调用（_?=）→ 1 条错误');
-eq(/覆盖安装/.test(r.errors[0]) && /收藏/.test(r.errors[0]), true, '错误信息说明覆盖升级会丢收藏');
+eq(r.errors.length, 1, '卸载钩子在勾选框之外强制置 1 → 1 条错误');
+eq(/不勾选/.test(r.errors[0]) && /也会被删/.test(r.errors[0]), true, '错误信息说明用户不勾选也会被删');
 
-r = checkArtifacts(base({
-  hookText: HOOK_OK.split(UNINSTALL_GUARD_EXEDIR_MARK).join('SOMETHING_ELSE'),
-}));
-eq(r.errors.length, 1, '卸载钩子未用 $EXEDIR 区分独立卸载 → 1 条错误');
-
+// /UPDATE 路径的保护（置 0）缺失 → 更新时可能误删数据
 r = checkArtifacts(base({
   hookText: HOOK_OK.split(UNINSTALL_GUARD_CLEAR_MARK).join('SOMETHING_ELSE'),
 }));
 eq(r.errors.length, 1, '卸载钩子缺少 /UPDATE 保留分支（置 0）→ 1 条错误');
+eq(/\/UPDATE/.test(r.errors[0]) && /保留/.test(r.errors[0]), true, '错误信息指明 /UPDATE 保留保护缺失');
 
-// 回归：先无条件置 0 再判断原地调用 → 重装时用户勾选「删除应用程序数据」被吞
 r = checkArtifacts(base({
-  hookText: HOOK_OK.replace(
-    `  ${UNINSTALL_GUARD_INPLACE_MARK}\n`,
-    `  ${UNINSTALL_GUARD_CLEAR_MARK}\n  ${UNINSTALL_GUARD_INPLACE_MARK}\n`
-  ),
+  hookText: HOOK_OK.split(UNINSTALL_GUARD_UPDATE_MARK).join('SOMETHING_ELSE'),
 }));
-eq(r.errors.length, 1, '卸载钩子先置 0 再判断原地调用 → 1 条错误');
-eq(/吞掉/.test(r.errors[0]) && /勾选/.test(r.errors[0]), true, '错误信息说明用户勾选会被吞掉');
+eq(r.errors.length, 1, '卸载钩子缺少 /UPDATE 判断 → 1 条错误');
 
-// 回归：置 0 放在 `_?=` 之后但不在 /UPDATE 分支里 → 仍会无条件清零，同样吞掉勾选
+// 回归：置 0 写在 /UPDATE 判断之前（无条件清零）→ 吞掉用户勾选，勾了也不删
 r = checkArtifacts(base({
   hookText: HOOK_OK.replace(
     `  ${UNINSTALL_GUARD_UPDATE_MARK}\n`,
     `  ${UNINSTALL_GUARD_CLEAR_MARK}\n  ${UNINSTALL_GUARD_UPDATE_MARK}\n`
   ),
 }));
-eq(r.errors.length, 1, '置 0 不在 /UPDATE 分支里（无条件清零）→ 1 条错误');
-eq(/分支顺序不对/.test(r.errors[0]), true, '错误信息指明三态分支顺序不对');
-
-// 缺少 /UPDATE 分支标记 → 视为保护不全
-r = checkArtifacts(base({
-  hookText: HOOK_OK.split(UNINSTALL_GUARD_UPDATE_MARK).join('SOMETHING_ELSE'),
-}));
-eq(r.errors.length, 1, '卸载钩子缺少 /UPDATE 分支 → 1 条错误');
+eq(r.errors.length, 1, '置 0 写在 /UPDATE 判断之前 → 1 条错误');
+eq(/吞掉/.test(r.errors[0]) && /勾选/.test(r.errors[0]), true, '错误信息说明用户勾选会被吞掉');
 
 // —— 文件类型图标：设为默认打开方式后按类别显示，绝不回退成 exe 的眼睛图标 ——
 
@@ -396,11 +395,64 @@ eq(r.errors.length, 1, '欢迎页用的 ^NameDA 没覆盖为「轻瞄」→ 1 �
 eq(/QingMiaoReader|轻瞄/.test(r.errors[0]), true, '错误信息说明显示名会退回 productName');
 
 r = checkArtifacts(base({ langText: LANG_OK.replace(NAME_LANG_MARK, 'LangString ^Name ${LANG_SIMPCHINESE} "QingMiaoReader"') }));
-eq(r.errors.length, 1, '标题栏用的 ^Name 没覆盖为「轻瞄」→ 1 条错误');
+eq(r.errors.length, 1, '标题栏用的 ^Name 没引用 QM_APP_NAME → 1 条错误');
+
+r = checkArtifacts(base({ langText: LANG_OK + '\nLangString alreadyInstalledLong ${LANG_SIMPCHINESE} "${PRODUCTNAME} ${VERSION} 已经安装了。"' }));
+eq(r.errors.length, 1, '升级对话框文案仍用 ${PRODUCTNAME} → 1 条错误');
+eq(/productName/.test(r.errors[0]), true, '错误信息说明会显示英文 productName');
+
+r = checkArtifacts(base({ langText: LANG_OK + '\nLangString appRunning ${LANG_SIMPCHINESE} "{{product_name}} 正在运行！"' }));
+eq(r.errors.length, 1, '运行中提示仍用 {{product_name}} 占位 → 1 条错误');
 
 r = checkArtifacts(base({ langText: null }));
 eq(r.errors, [], '语言文件读不到 → 不报错');
 eq(r.warnings.length, 1, '语言文件读不到 → 1 条告警');
+
+// —— 安装器显示名统一：常量、快捷方式迁移 / 卸载清理、卸载列表与发布者覆写 ——
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(DISPLAY_NAME_DEFINE_MARK, '') }));
+eq(r.errors.length, 1, '缺 QM_APP_NAME 常量定义 → 1 条错误');
+eq(/QM_APP_NAME/.test(r.errors[0]), true, '错误信息点名 QM_APP_NAME');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(PUBLISHER_DEFINE_MARK, '') }));
+eq(r.errors.length, 1, '缺 QM_PUBLISHER 常量定义 → 1 条错误');
+eq(/QM_PUBLISHER/.test(r.errors[0]), true, '错误信息点名 QM_PUBLISHER');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(PREFINISHPAGE_HOOK_MARK, '!macro NSIS_HOOK_PREFINISH_OFF') }));
+eq(r.errors.length, 1, '缺完成页钩子 → 1 条错误（完成页新建快捷方式不会迁成中文）');
+eq(/完成页快捷方式钩子/.test(r.errors[0]), true, '错误信息点名完成页快捷方式钩子');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(FINISH_DESKTOP_FN_MARK, '') }));
+eq(r.errors.length, 1, '缺完成页自定义快捷方式函数 → 1 条错误');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(SHORTCUT_TARGET_MACRO_MARK, '!macro QM_GET_SHORTCUT_TARGET_OFF ') }));
+eq(r.errors.length, 1, '缺中文快捷方式目标校验 → 1 条错误（旧逻辑会把有效快捷方式删掉）');
+eq(/目标校验/.test(r.errors[0]), true, '错误信息点名中文快捷方式目标校验');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(MIGRATE_DESKTOP_MARK, '') }));
+eq(r.errors.length, 1, '缺桌面快捷方式迁移调用 → 1 条错误');
+eq(/桌面快捷方式迁移调用/.test(r.errors[0]), true, '错误信息点名桌面快捷方式迁移');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(MIGRATE_STARTMENU_MARK, '') }));
+eq(r.errors.length, 1, '缺开始菜单快捷方式迁移调用 → 1 条错误');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(DELETE_SHORTCUT_MACRO_MARK, '!macro QM_DELETE_SHORTCUT_OFF ') }));
+eq(r.errors.length, 1, '缺中文快捷方式清理宏 → 1 条错误');
+eq(/卸载未清理/.test(r.errors[0]), true, '错误信息说明卸载后会留下失效快捷方式');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(DELETE_DESKTOP_MARK, '') }));
+eq(r.errors.length, 1, '缺桌面中文快捷方式卸载清理调用 → 1 条错误');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(DELETE_STARTMENU_MARK, '') }));
+eq(r.errors.length, 1, '缺开始菜单中文快捷方式卸载清理调用 → 1 条错误');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(DISPLAY_NAME_OVERRIDE_MARK, '') }));
+eq(r.errors.length, 1, '未覆写「应用和功能」DisplayName → 1 条错误');
+eq(/DisplayName/.test(r.errors[0]), true, '错误信息点名 DisplayName');
+
+r = checkArtifacts(base({ hookText: HOOK_OK.replace(PUBLISHER_OVERRIDE_MARK, '') }));
+eq(r.errors.length, 1, '未覆写发布者 Publisher → 1 条错误');
+eq(/Publisher/.test(r.errors[0]), true, '错误信息点名 Publisher');
 
 // 多项同时坏：错误要全部列出，不是只报第一条
 r = checkArtifacts(base({
@@ -408,7 +460,7 @@ r = checkArtifacts(base({
   noticesText: null, resources: [], productName: null,
   cssText: '@font-face{font-family:"Source Han Serif SC";src:url("a.woff2")}',
 }));
-eq(r.errors.length, 11, '多项异常时十一条错误全部列出');
+eq(r.errors.length, 14, '多项异常时十四条错误全部列出');
 
 // —— ui/ 顶层白名单（frontendDist 会把整个目录嵌进安装包）——
 

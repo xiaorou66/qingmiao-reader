@@ -5,6 +5,109 @@
 LangString ^Font 0 "Microsoft YaHei"
 LangString ^FontSize 0 "10"
 
+; ── 显示名（中文版）────────────────────────────────────────────────────
+; 用户可见的安装器名称统一引用此常量（语言文件与本文件宏）；productName 是安装身份锚
+; （安装目录 / 卸载键 / 安装包名 / exe 名），不随显示语言改，做英文版时只换这里。
+!define QM_APP_NAME "轻瞄阅读器"
+
+; 只覆写卸载登记的 Publisher 显示值。不配 bundle.publisher：它会改 MANUFACTURER 与
+; Software\<厂商>\QingmiaoReader 键，而老版本升级靠该键找旧安装目录，改了「卸载前安装」会找不到。
+!define QM_PUBLISHER "maxiarou"
+
+; 下面几个宏在展开点才用到模板的 shortcuts.nsh / shell.nsh，只能被展开在它们 include 之后。
+Var QmShortcutMatches
+Var QmShortcutTarget
+Var QmShortcutState
+
+; 读快捷方式的目标路径，结果放进 OUTVAR（读不到时为空串）。
+; 和 shell.nsh 的 IsShortcutTarget 一样用 $0-$2 寄存器，调用方不要依赖它们的值。
+!macro QM_GET_SHORTCUT_TARGET SHORTCUT OUTVAR
+  StrCpy ${OUTVAR} ""
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}", .r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${SHORTCUT}", ${STGM_READ})'
+      System::Alloc ${MAX_PATH}
+      Pop $2
+      ${IShellLink::GetPath} $0 '(.r2, ${MAX_PATH}, 0, ${SLGP_RAWPATH})'
+      StrCpy ${OUTVAR} $2
+      System::Free $2
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+!macroend
+
+; 把模板按身份名（${PRODUCTNAME}.lnk）建的英文快捷方式迁成显示名（${QM_APP_NAME}.lnk）。
+; 不直接 Rename：开始菜单按 .lnk 路径索引，改名会留下点不开的失效缓存项。
+; 仅当英文项确指本安装 exe 才处理；中文名已存在时按目标分三种：
+;   本安装 exe → 只删英文重复项；
+;   已失效路径或其它目录的 qingmiaoreader.exe（旧安装残留）→ 删旧建新；
+;   其它仍存在的程序 → 视为用户自建，不覆盖，保留英文项。
+; 勿退回「看到中文名文件就删英文项」的写法：失效的旧中文项会顶掉刚建的有效快捷方式（2026-12-28）。
+!macro QM_MIGRATE_SHORTCUT DIR
+  !insertmacro IsShortcutTarget "${DIR}\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  Pop $QmShortcutMatches
+  ${If} $QmShortcutMatches == 1
+    StrCpy $QmShortcutTarget ""
+    ${If} ${FileExists} "${DIR}\${QM_APP_NAME}.lnk"
+      !insertmacro QM_GET_SHORTCUT_TARGET "${DIR}\${QM_APP_NAME}.lnk" $QmShortcutTarget
+    ${EndIf}
+
+    ; 0 = 需要新建中文快捷方式；1 = 中文项已是本安装的有效快捷方式；2 = 同名文件属于别的程序
+    StrCpy $QmShortcutState 0
+    ${If} ${FileExists} "${DIR}\${QM_APP_NAME}.lnk"
+      ${If} $QmShortcutTarget == "$INSTDIR\${MAINBINARYNAME}.exe"
+        StrCpy $QmShortcutState 1
+      ${ElseIf} ${FileExists} "$QmShortcutTarget"
+        ; 注意参数顺序：FileFunc 的 GetFileName 是 (路径, 输出变量)。
+        ${GetFileName} "$QmShortcutTarget" $0
+        ${If} $0 != "${MAINBINARYNAME}.exe"
+          StrCpy $QmShortcutState 2
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+
+    ${If} $QmShortcutState == 1
+      Delete "${DIR}\${PRODUCTNAME}.lnk"
+    ${ElseIf} $QmShortcutState == 0
+      ${If} ${FileExists} "${DIR}\${QM_APP_NAME}.lnk"
+        Delete "${DIR}\${QM_APP_NAME}.lnk"
+      ${EndIf}
+      CreateShortcut "${DIR}\${QM_APP_NAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro SetLnkAppUserModelId "${DIR}\${QM_APP_NAME}.lnk"
+      ${If} ${FileExists} "${DIR}\${QM_APP_NAME}.lnk"
+        Delete "${DIR}\${PRODUCTNAME}.lnk"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; 卸载补删中文显示名快捷方式：模板只按身份名删 ${PRODUCTNAME}.lnk；目标一致才删，防误删。
+!macro QM_DELETE_SHORTCUT DIR
+  !insertmacro IsShortcutTarget "${DIR}\${QM_APP_NAME}.lnk" "$INSTDIR\qingmiaoreader.exe"
+  Pop $QmShortcutMatches
+  ${If} $QmShortcutMatches == 1
+    !insertmacro UnpinShortcut "${DIR}\${QM_APP_NAME}.lnk"
+    Delete "${DIR}\${QM_APP_NAME}.lnk"
+  ${EndIf}
+!macroend
+
+; 完成页的「创建桌面快捷方式」是点击完成时才回调模板的 CreateOrUpdateDesktopShortcut，
+; 那时 POSTINSTALL 钩子已执行完，所以换掉回调函数：先让模板建，再立刻迁成中文名。
+!macro NSIS_HOOK_PREFINISHPAGE
+  !undef MUI_FINISHPAGE_SHOWREADME_FUNCTION
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION QmCreateOrUpdateDesktopShortcut
+
+  Function QmCreateOrUpdateDesktopShortcut
+    Call CreateOrUpdateDesktopShortcut
+    !insertmacro QM_MIGRATE_SHORTCUT "$DESKTOP"
+    ; 桌面快捷方式是在完成页点击「完成」时才新建的，补一次外壳通知让图标立刻出现。
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  FunctionEnd
+!macroend
+
 ; ── 文件关联与文件图标 ────────────────────────────────────────────────
 ;
 ; 默认程序由用户自己选，轻瞄只登记为「打开方式」候选；设为默认后文件图标按类别显示。
@@ -250,7 +353,7 @@ LangString ^FontSize 0 "10"
   ;    同时写 FriendlyAppName：Win11「打开方式」/「默认应用」界面优先读它作为应用显示名，
   ;    优先级高于 exe 版本资源的 FileDescription，双保险避免显示英文名。
   WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe\DefaultIcon" "" "$INSTDIR\icons\filetype\fallback.ico,0"
-  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe" "FriendlyAppName" "轻瞄阅读器"
+  WriteRegStr SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe" "FriendlyAppName" "${QM_APP_NAME}"
 
   ; 4) 类别图标补给 <ext>_auto_file（Win11 右键菜单不枚举 OpenWithProgids，用户只能选到裸 exe，
   ;    这条是主路径）。已知扩展名逐个处理，两个 hive 都读：per-machine 安装写 HKLM，auto_file 常在 HKCU。
@@ -324,7 +427,15 @@ LangString ^FontSize 0 "10"
   !insertmacro QM_AUTOFILE_ICON xmind mindmap
   !insertmacro QM_AUTOFILE_ICON mm mindmap
 
-  ; 5) SHCNE_ASSOCCHANGED = 0x08000000；后两个参数是 PIDL 与名称，本节场景无意义，传 0。
+  ; 6) 显示名统一：模板按身份名建的快捷方式迁成显示名；卸载列表显示名 / 发布者覆写为显示值。
+  ;    DisplayName / Publisher 只覆写显示值，卸载键名与升级检测仍按身份锚。
+  ;    完成页新建的桌面快捷方式在 POSTINSTALL 之后才出现，由 PREFINISHPAGE 的回调函数补迁。
+  WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${QM_APP_NAME}"
+  WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${QM_PUBLISHER}"
+  !insertmacro QM_MIGRATE_SHORTCUT "$SMPROGRAMS"
+  !insertmacro QM_MIGRATE_SHORTCUT "$DESKTOP"
+
+  ; 7) SHCNE_ASSOCCHANGED = 0x08000000；后两个参数是 PIDL 与名称，本节场景无意义，传 0。
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
 
@@ -335,23 +446,15 @@ LangString ^FontSize 0 "10"
 ; 该复选框默认不勾选；这里按安装方式设置 $DeleteAppDataCheckboxState（见下）。
 ; 更新模式（/UPDATE）下内置块本身会跳过，不会误删升级用户的数据。
 !macro NSIS_HOOK_PREUNINSTALL
-  ; 升级安装要保留用户数据，用户主动勾选时也要能删。覆盖安装时安装器的重装页调用旧
-  ; 卸载器（`uninstall.exe _?=<旧安装目录>`，不带 /UPDATE），$DeleteAppDataCheckboxState
-  ; 由 un.ConfirmLeave 按用户勾选写入（勾了 = 1，没勾 = 0），钩子不能无条件重置它。
-  ; 踩坑：旧版无条件置 1 导致升级误删；改成「先置 0」又吞掉了用户的勾选。
-  ; 仅两种情况由钩子强制：
-  ;   /UPDATE：更新器路径，一律保留（置 0）；
-  ;   独立卸载：$EXEDIR 是临时目录（NSIS 把卸载器拷到 %TEMP% 再执行）且命令行无 _?=,
-  ;             无论复选框是否勾选都清痕（置 1）。
-  ClearErrors
-  ${GetOptions} $CMDLINE "_?=" $R0
+  ; 应用数据（state.json：最近打开 / 标签 / 收藏 / 设置，window.json，logs，WebView2 阅读位置）
+  ; 是否删除只由卸载确认页的「删除应用程序数据」勾选框决定：模板的 un.ConfirmLeave 把勾选状态
+  ; 写进 $DeleteAppDataCheckboxState（默认未勾 = 0 = 保留）。独立卸载与覆盖安装都按勾选，
+  ; 钩子不再强制置 1（2026-12-28 改：此前独立卸载无论勾不勾都删，用户不勾也会丢数据）。
+  ; 唯一强制的是 /UPDATE 更新路径：一律保留（置 0），防更新器误删。
+  ; 注意：置 0 必须只在 /UPDATE 分支内——写在判断外会无条件清零，吞掉用户勾选（勾了也不删）。
   ${If} $UpdateMode = 1
     StrCpy $DeleteAppDataCheckboxState 0
-  ${ElseIf} ${Errors}
-  ${AndIf} $EXEDIR != $INSTDIR
-    StrCpy $DeleteAppDataCheckboxState 1
   ${EndIf}
-  ClearErrors
 
   ; 清理分类 ProgID 与对应「打开方式」候选：不清理的话，卸载后「打开方式」里会留下
   ; 指向不存在程序的幽灵项。
@@ -525,9 +628,13 @@ LangString ^FontSize 0 "10"
   ; 只删本安装写的 FriendlyAppName（值完全一致才删），不影响其它程序写的值。
   ClearErrors
   ReadRegStr $R5 SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe" "FriendlyAppName"
-  ${If} $R5 == "轻瞄阅读器"
+  ${If} $R5 == "${QM_APP_NAME}"
     DeleteRegValue SHELL_CONTEXT "Software\Classes\Applications\qingmiaoreader.exe" "FriendlyAppName"
   ${EndIf}
   ClearErrors
+
+  ; 模板只删英文身份名快捷方式；中文显示名快捷方式在这里补删（含取消固定）。
+  !insertmacro QM_DELETE_SHORTCUT "$SMPROGRAMS"
+  !insertmacro QM_DELETE_SHORTCUT "$DESKTOP"
 
 !macroend

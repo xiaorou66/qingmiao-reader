@@ -6,65 +6,77 @@
 /** 安装包体积下限（MB）。当前约 8.3MB，取 5MB 留足正常增删余量。 */
 const MIN_SIZE_MB = 5;
 
-/** 独立卸载时才置 1：强制清除应用数据（含 state.json 与 WebView2 数据）。 */
-const UNINSTALL_HOOK_MARK = 'StrCpy $DeleteAppDataCheckboxState 1';
-
 /**
- * 升级安装保数据，但尊重用户显式勾选：覆盖安装时安装器的重装页默认先调用旧卸载器，
- * 调用形式是原地执行（`uninstall.exe _?=<安装目录>`，不带 /UPDATE），会弹出确认页，
- * 用户的「删除应用程序数据」勾选由 un.ConfirmLeave 写进 $DeleteAppDataCheckboxState。
- * 钩子规则：/UPDATE 置 0；独立卸载（无 _?= 且 $EXEDIR != $INSTDIR）置 1；
- * 原地升级不重置，保留用户勾选。注意 `0` 必须出现在判断 `_?=` 之后——
- * 若在之前无条件置 0，用户勾选会被吞掉（勾了也不删）；若无条件置 1，升级又会误删
- * （v1.1.1 修过的真实事故）。
+ * 应用数据是否删除只看卸载确认页的「删除应用程序数据」勾选（un.ConfirmLeave 写进
+ * $DeleteAppDataCheckboxState，默认 0 = 保留）；钩子只在 /UPDATE 分支内置 0（更新一律保留）。
+ * 置 0 必须留在 /UPDATE 分支内，写到判断外无条件清零会吞掉用户勾选；出现置 1 直接判错
+ * （2026-12-28 前独立卸载强制置 1 清数据，用户不勾也会被删）。
  */
+const UNINSTALL_FORCE_DELETE_MARK = 'StrCpy $DeleteAppDataCheckboxState 1';
 const UNINSTALL_GUARD_CLEAR_MARK = 'StrCpy $DeleteAppDataCheckboxState 0';
-const UNINSTALL_GUARD_INPLACE_MARK = 'GetOptions} $CMDLINE "_?="';
 const UNINSTALL_GUARD_UPDATE_MARK = 'If} $UpdateMode = 1';
-const UNINSTALL_GUARD_EXEDIR_MARK = '$EXEDIR != $INSTDIR';
 
 /** 随包分发的第三方许可声明文件名（bundle.resources 里的条目）。 */
 const NOTICES_FILE = 'THIRD-PARTY-NOTICES.txt';
 
 /**
- * 产品身份锚：tauri.conf.json 的 productName 决定安装目录、卸载登记、开始菜单快捷方式、
- * 安装包文件名与 exe 版本资源的 ProductName / FileDescription。固定为英文名不动，
- * 中文显示名交给安装界面 ^Name / ^NameDA 与「打开方式」FriendlyAppName，
- * 这样中英文版共用同一套安装身份，改显示语言不会连带改安装包名与升级路径。
+ * 产品身份锚：productName 决定安装目录、卸载登记键、安装包文件名与 exe 版本资源，固定英文不动。
+ * 用户可见的显示名（快捷方式 / 卸载列表 / 安装向导 / 打开方式）引用 QM_APP_NAME，
+ * 中英文版共用同一套安装身份，改显示语言不连带改安装包名与升级路径。
  */
 const PRODUCT_IDENTITY_NAME = 'QingmiaoReader';
 
 /**
- * 安装界面显示名：在 MUI_LANGUAGE 之后 include 的自定义语言文件里覆盖 NSIS 内置字符串，
- * 分别被标题栏 "$(^Name) 安装" 与欢迎 / 许可证 / 完成页的 "$(^NameDA)" 引用。
+ * 安装界面显示名：常量定义在 installer-hooks.nsh 顶部（QM_APP_NAME），语言文件与钩子文案都引用它；
+ * ^Name / ^NameDA 分别用于标题栏与欢迎 / 许可证 / 完成页。做英文版只换常量，不动 productName。
  */
 const INSTALLER_DISPLAY_NAME = '轻瞄阅读器';
-const NAME_LANG_MARK = `LangString ^Name \${LANG_SIMPCHINESE} "${INSTALLER_DISPLAY_NAME}"`;
-const NAME_DA_LANG_MARK = `LangString ^NameDA \${LANG_SIMPCHINESE} "${INSTALLER_DISPLAY_NAME}"`;
+const DISPLAY_NAME_DEFINE_MARK = `!define QM_APP_NAME "${INSTALLER_DISPLAY_NAME}"`;
+const NAME_LANG_MARK = `LangString ^Name \${LANG_SIMPCHINESE} "\${QM_APP_NAME}"`;
+const NAME_DA_LANG_MARK = `LangString ^NameDA \${LANG_SIMPCHINESE} "\${QM_APP_NAME}"`;
+
+/** 发布者显示名：只在注册表显示值层覆写，不改 bundle.publisher（会改 MANUFACTURER 与升级读取键）。 */
+const PUBLISHER_DISPLAY_NAME = 'maxiarou';
+const PUBLISHER_DEFINE_MARK = `!define QM_PUBLISHER "${PUBLISHER_DISPLAY_NAME}"`;
+const PUBLISHER_OVERRIDE_MARK = 'WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${QM_PUBLISHER}"';
+/** 「应用和功能」卸载列表显示名：模板写入 productName，钩子覆写为显示名（只改值，不动卸载键）。 */
+const DISPLAY_NAME_OVERRIDE_MARK = 'WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${QM_APP_NAME}"';
 
 /**
- * Windows「打开方式」/「默认应用」界面显示的应用友好名：写在 Applications\qingmiaoreader.exe，
- * 优先级高于 exe 版本资源的 FileDescription；与 DefaultIcon 同键，图标路径不变，
- * 也不影响 productName / 安装包名 / 安装目录 / 卸载登记，便于按语言切换显示名。
- * 卸载时仅当值完全一致才删，避免误删其它程序写的值。
+ * 显示名快捷方式：钩子在完成页回调与 POSTINSTALL 两条路径把模板的英文名 .lnk 迁成中文名，
+ * 卸载补删中文项（目标一致才删，防误删用户自建快捷方式）。迁移规则见 installer-hooks.nsh：
+ * 必须校验英文项目标、中文名已存在时按目标三分——别退回「见到中文名文件就删英文项」的写法，
+ * 旧安装残留的失效中文项会顶掉刚建的有效快捷方式（2026-12-28 踩坑）。
  */
-const FRIENDLY_APP_NAME_MARK = 'WriteRegStr SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe" "FriendlyAppName" "轻瞄阅读器"';
+const PREFINISHPAGE_HOOK_MARK = '!macro NSIS_HOOK_PREFINISHPAGE';
+const FINISH_DESKTOP_FN_MARK = '!define MUI_FINISHPAGE_SHOWREADME_FUNCTION QmCreateOrUpdateDesktopShortcut';
+const MIGRATE_SHORTCUT_MACRO_MARK = '!macro QM_MIGRATE_SHORTCUT ';
+const MIGRATE_DESKTOP_MARK = '!insertmacro QM_MIGRATE_SHORTCUT "$DESKTOP"';
+const MIGRATE_STARTMENU_MARK = '!insertmacro QM_MIGRATE_SHORTCUT "$SMPROGRAMS"';
+const SHORTCUT_TARGET_MACRO_MARK = '!macro QM_GET_SHORTCUT_TARGET ';
+const SHORTCUT_TARGET_USE_MARK = '!insertmacro QM_GET_SHORTCUT_TARGET';
+const DELETE_SHORTCUT_MACRO_MARK = '!macro QM_DELETE_SHORTCUT ';
+const DELETE_DESKTOP_MARK = '!insertmacro QM_DELETE_SHORTCUT "$DESKTOP"';
+const DELETE_STARTMENU_MARK = '!insertmacro QM_DELETE_SHORTCUT "$SMPROGRAMS"';
+
+/**
+ * 「打开方式」/「默认应用」显示的应用友好名：写在 Applications\qingmiaoreader.exe，优先级高于
+ * exe 版本资源的 FileDescription，不影响 productName / 安装包名 / 安装目录 / 卸载登记，
+ * 便于按语言切换显示名。卸载时仅当值完全一致才删，避免误删其它程序写入的值。
+ */
+const FRIENDLY_APP_NAME_MARK = 'WriteRegStr SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe" "FriendlyAppName" "${QM_APP_NAME}"';
 const FRIENDLY_APP_NAME_CLEAN_MARK = 'ReadRegStr $R5 SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe" "FriendlyAppName"';
 
 /**
- * 安装钩子源文件（src-tauri/nsis/installer-hooks.nsh）的宏标记。
- * 为什么不从 installer.nsi 找钩子：Tauri 只在该文件里 `!include` 钩子路径，
- * NSIS 在编译期才展开宏，installer.nsi 源文本里只有 `!insertmacro` 引用。
- * 早期版本用模板自带的 `StrCpy $DeleteAppDataCheckboxState 1` 当标记是假阳性——
- * 那行 Tauri 模板本来就有，钩子整个删掉也照样过。
+ * 安装钩子源文件 installer-hooks.nsh 的宏标记：宏体只在这里，installer.nsi 只有 !include 与
+ * !insertmacro 引用。不能拿模板自带的语句当标记（模板本来就有 StrCpy ... 1，钩子删了仍会误过）。
  */
 const POSTINSTALL_HOOK_MARK = '!macro NSIS_HOOK_POSTINSTALL';
 const PREUNINSTALL_HOOK_MARK = '!macro NSIS_HOOK_PREUNINSTALL';
 
 /**
- * 随包附带的文件类型图标（src-tauri/icons/filetype/<名>.ico，由
- * scripts/make-filetype-icons.js 生成），每个类别的 DefaultIcon 指向其中一张。
- * 注意：ProgID 没有 DefaultIcon 时，Windows 会回退到 shell\open\command 里 exe 的内嵌图标。
+ * 随包文件类型图标（src-tauri/icons/filetype/<名>.ico，scripts/make-filetype-icons.js 生成）。
+ * ProgID 没有 DefaultIcon 时，Windows 会回退到 shell\open\command 里 exe 的内嵌图标。
  */
 const FILETYPE_ICONS = [
   'code', 'config', 'text', 'markdown', 'image', 'video', 'audio', 'fallback',
@@ -77,15 +89,11 @@ const filetypeIconPath = (name) => `$INSTDIR\\icons\\filetype\\${name}.ico,0`;
 const filetypeIconResource = (name) => `icons/filetype/${name}.ico`;
 
 /**
- * 分类 ProgID：通用类别（代码 / 配置 / 文本 / 图片 / 视频 / 音频）与带专属图标的类型
- * （CSS / JSON / YAML / JS / Python / Java / C / 网页 / PDF）各一个，DefaultIcon 指向随包图标，
- * 并登记进各扩展名的 OpenWithProgids——用户从「打开方式」选轻瞄时，Windows 记录的默认
- * ProgID 就是分类 ProgID，图标按类别显示。
- * 约束：Applications\qingmiaoreader.exe 按 exe 共用、只能放一个图标，无法按文件类型区分。
- *
- * 扩展名集合必须与 ui/js/filetypes.js 的 CODE_LANG / IMAGE_EXTS / VIDEO_EXTS / AUDIO_EXTS
- * 一致（test-artifact 有对照断言）。.md / .markdown 也是这里的普通一项：
- * 不用 Tauri 的 fileAssociations（它会抢默认程序、DefaultIcon 写死成 exe）。
+ * 分类 ProgID：每类一个，DefaultIcon 指向随包图标，并登记进各扩展名的 OpenWithProgids，
+ * 用户从「打开方式」选轻瞄后记录的 ProgID 即分类 ProgID、图标按类别显示
+ * （Applications\qingmiaoreader.exe 按 exe 共用，只能放一个图标，无法按类型区分）。
+ * 扩展名集合必须与 ui/js/filetypes.js 一致（test-artifact 有对照断言）；.md / .markdown 也是普通一项；
+ * 不用 Tauri 的 fileAssociations（会抢默认程序，DefaultIcon 写死成 exe）。
  */
 const CATEGORY_PROGIDS = [
   {
@@ -175,12 +183,10 @@ const FALLBACK_ICON_MARK = `WriteRegStr SHELL_CONTEXT "Software\\Classes\\Applic
 const FALLBACK_ICON_CLEAN_MARK = 'DeleteRegValue SHELL_CONTEXT "Software\\Classes\\Applications\\qingmiaoreader.exe\\DefaultIcon" ""';
 
 /**
- * <ext>_auto_file 兜底：用户在「打开方式」里直接选 exe 时 Windows 自建的 ProgID，
- * 只有打开命令、没有 DefaultIcon。宏按已知扩展名逐个直读（不枚举 Software\Classes：
- * NSIS 的 EnumRegKey 每次调用都要重开父键，HKLM 下 5000+ 子键会让安装拖到十分钟量级），
- * 只在命令指向本安装时补该扩展名所属类别的图标；HKCU 与 HKLM 都要读（per-machine 安装写 HKLM，
- * 而 auto_file 常在 HKCU）。宏缺失或漏掉某个扩展名，那个类型就会回落成 exe 的眼睛。
- * 调用标记带尾随换行：否则 `..._ICON c` 会被 `..._ICON css` 误匹配而漏检。
+ * <ext>_auto_file 兜底：用户在「打开方式」里直接选 exe 时 Windows 自建的 ProgID，只有打开命令、
+ * 没有 DefaultIcon。宏按已知扩展名直读 HKCU 与 HKLM（不枚举 Software\Classes：EnumRegKey 每次
+ * 重开父键，HKLM 下 5000+ 子键会让安装拖到十分钟级），命令指向本安装时补该扩展名所属类别的图标。
+ * 缺宏或漏扩展名，该类型会回落成 exe 的眼睛。调用标记带尾随换行，防 `_ICON c` 误配 `_ICON css`。
  */
 const AUTOFILE_ICON_BY_EXT = [
   ...CATEGORY_PROGIDS.flatMap((c) => c.exts.map((e) => [e, c.icon])),
@@ -196,11 +202,8 @@ const AUTOFILE_ICON_CALL_MARKS = AUTOFILE_ICON_BY_EXT.map(([e, i]) => `!insertma
 const AUTOFILE_CLEAN_CALL_MARKS = AUTOFILE_ICON_BY_EXT.map(([e, i]) => `!insertmacro QM_AUTOFILE_CLEAN ${e} ${i}\n`);
 
 /**
- * 第三方声明必须覆盖的几件事。缺任何一条，说明文件在但在「说空话」：
- * - OFL 全文：两款内置字体的授权基础
- * - 两款字体的上游版权行：OFL 要求随字体附带版权声明
- * - 修改版改名说明：子集化 + 保留字体名条款，是这次合规整改的核心
- * - Apache / EPL 全文：渲染链里 copyleft 与专利授权条款的落点
+ * 第三方声明必须覆盖的要点（缺任一条＝文件在但没说该说的事）：OFL 1.1 全文与两款内置字体的
+ * 上游版权行（OFL 要求附带）；子集化修改版的改名条目；Apache-2.0 / EPL-2.0 全文。
  */
 const NOTICES_REQUIRED = [
   { mark: 'SIL OPEN FONT LICENSE', why: '缺少 OFL 1.1 全文' },
@@ -212,10 +215,8 @@ const NOTICES_REQUIRED = [
 ];
 
 /**
- * @font-face 的 font-family 不得使用这些名字：包内字体是子集化的修改版，
- * 而上游声明了 OFL 保留字体名（LXGW WenKai 声明 '霞鹜'/'LXGW'，Source Han Serif
- * 声明 'Source'），修改版沿用保留名会让授权直接终止。
- * 注意 local() 探测不在此列——那是使用用户自己安装的原版，不是再分发。
+ * @font-face 的 font-family 不得用这些名字：包内字体是子集化修改版，上游声明了 OFL 保留字体名，
+ * 修改版沿用会让授权直接终止。local() 探测不在此列（用的是用户自己装的字体，不是再分发）。
  */
 const RESERVED_FONT_NAMES = ['LXGW WenKai', '霞鹜文楷', '霞鶩文楷', 'Source Han Serif', '思源宋体'];
 
@@ -231,35 +232,29 @@ function fontFaceFamilies(cssText) {
 }
 
 /**
- * `ui/` 顶层允许出现的条目。Tauri 的 `frontendDist: "../ui"` 会把整个目录嵌进程序，
- * 任何放进 ui/ 的文件都会装进用户电脑。
- *
- * 踩坑：曾有一个 ComfyUI 的 `server.py`（1224 行，GPL-3.0）被误粘进 `ui/`，
- * 与本项目的 PolyForm Noncommercial 是许可冲突，而打包期没有任何检查能发现它。
- *
- * 白名单只列「已知的入口文件与目录」而不是「已知文件类型」：按扩展名放行挡不住
- * `.py` / `.rs` 这类源码。新增前端文件时必须同步这里。
+ * `ui/` 顶层允许出现的条目。`frontendDist: "../ui"` 会把整个目录嵌进安装包，放进来的任何文件
+ * 都会装进用户电脑。白名单按「已知入口文件与目录」而非扩展名：按扩展名放行挡不住 .py / .rs
+ * 这类源码（曾误粘进 GPL-3.0 的 ComfyUI server.py，与本项目许可冲突且打包期无检查能发现）。
+ * 新增前端文件时必须同步这里。
  */
 const UI_ALLOWED = ['index.html', 'traymenu.html', 'traymenu.js', 'styles.css', 'fonts', 'js', 'vendor'];
 
 /**
  * @param {object} input
- * @param {string} input.version      package.json 里的版本号，如 "0.1.6"
+ * @param {string} input.version      package.json 版本号，如 "0.1.6"
  * @param {string[]} input.files      NSIS 产物文件名列表
  * @param {number|null} input.sizeMB  安装包体积（MB）；null 表示取不到
  * @param {string|null} input.fileVersion  安装包 PE 版本资源；null 表示读不到
- * @param {string|null} input.nsiText     生成的 installer.nsi 内容；null 表示文件不存在
- * @param {string|null} input.hookText    src-tauri/nsis/installer-hooks.nsh 内容；钩子宏体在这里，
- *                                       installer.nsi 只有 !include 引用，判定钩子必须读它
- * @param {string|null} input.langText    src-tauri/nsis/SimpChinese.nsh 内容；安装界面显示名在这里覆盖
- * @param {string|null} input.productName tauri.conf.json 的 productName；决定安装目录 / 卸载项 / 快捷方式 / exe 属性
- * @param {string|null} input.noticesText THIRD-PARTY-NOTICES.txt 内容；null 表示文件不存在
- * @param {string[]|null} input.resources tauri.conf.json 的 bundle.resources；null 表示读不到
- * @param {string[]|null} input.filetypeIcons src-tauri/icons/filetype/ 下实际存在的 .ico 文件名；null 表示目录读不到
+ * @param {string|null} input.nsiText     生成的 installer.nsi 内容；null 表示不存在
+ * @param {string|null} input.hookText    installer-hooks.nsh 内容（钩子宏体只在这里）
+ * @param {string|null} input.langText    SimpChinese.nsh 内容（安装界面显示名）
+ * @param {string|null} input.productName tauri.conf.json 的 productName
+ * @param {string|null} input.noticesText THIRD-PARTY-NOTICES.txt 内容；null 表示不存在
+ * @param {string[]|null} input.resources bundle.resources；null 表示读不到
+ * @param {string[]|null} input.filetypeIcons src-tauri/icons/filetype/ 下的 .ico 文件名；null 表示读不到
  * @param {string|null} input.cssText     ui/styles.css 内容；null 表示读不到
- * @param {boolean[]|null} input.acceleratorKeys [主配置, dev 配置] 各自的
- *        app.windows[0].browserAcceleratorKeys；null 表示配置读不到，undefined 元素表示漏写
- * @param {string[]|null} input.uiEntries ui/ 顶层的条目名；null 表示读不到
+ * @param {boolean[]|null} input.acceleratorKeys [主配置, dev 配置] 各自的 browserAcceleratorKeys；null 表示配置读不到，undefined 元素表示漏写
+ * @param {string[]|null} input.uiEntries ui/ 顶层条目名；null 表示读不到
  * @returns {{errors: string[], warnings: string[], notes: string[]}}
  */
 function checkArtifacts(input) {
@@ -310,7 +305,7 @@ function checkArtifacts(input) {
 
   // 4) 钩子：宏体在 installer-hooks.nsh，installer.nsi 只有 !include 引用。
   //    必须读钩子源文本判定，且在 nsi 里确认 !include 真的把它引进来了——
-  //    只查 nsi 会把模板自带的同名语句误当成钩子（假阳性，见 UNINSTALL_HOOK_MARK 注释）。
+  //    只查 nsi 会把模板自带的同名语句误当成钩子（假阳性，见 UNINSTALL_FORCE_DELETE_MARK 注释）。
   //    钩子被改名、宏名拼错、或 !include 被去掉时，「卸载清痕迹」与「文档图标」都会静默失效。
   if (nsiText === null || hookText === null) {
     warnings.push('未找到生成的 installer.nsi 或安装钩子文件，跳过钩子与安装脚本校验');
@@ -321,36 +316,33 @@ function checkArtifacts(input) {
         && nsiText.includes('installer-hooks.nsh')) {
       notes.push('卸载钩子已在源文件中定义且被 installer.nsi 引入');
 
-      // 独立卸载才强制清数据；覆盖升级原地调用时保留用户在确认页的勾选。
-      // 位置判定（顺序必须为 _?= → /UPDATE → 置 0 → $EXEDIR 判断 → 置 1）：
-      // - 置 0 在 `_?=` 判断之前 = 无条件先清零，用户勾选被吞（勾了也不删，171929 前的问题）；
-      // - 置 0 不在 /UPDATE 分支里（在 `_?=` 之后、/UPDATE 判断之前）= 同样吞掉勾选；
-      // - 置 1 不在 $EXEDIR 判断之后 = 可能无视原地调用强制删除（旧版升级误删数据）。
-      const iInplace = hookText.indexOf(UNINSTALL_GUARD_INPLACE_MARK);
+      // 数据删除只由确认页勾选决定；钩子只在 /UPDATE 分支内置 0（更新路径强制保留数据）。
+      // - 出现置 1：独立卸载强制清数据，用户不勾也会被删（2026-12-28 前的旧行为）；
+      // - 缺 /UPDATE 置 0：更新器调用卸载器时可能误删数据；
+      // - 置 0 在 /UPDATE 判断之前（无条件清零）：吞掉用户勾选，勾了也不删。
       const iUpdate = hookText.indexOf(UNINSTALL_GUARD_UPDATE_MARK);
       const iClear = hookText.indexOf(UNINSTALL_GUARD_CLEAR_MARK);
-      const iExedir = hookText.indexOf(UNINSTALL_GUARD_EXEDIR_MARK);
-      const iOne = hookText.indexOf(UNINSTALL_HOOK_MARK);
-      const hasGuardMarks = iInplace >= 0 && iUpdate >= 0 && iClear >= 0 && iExedir >= 0 && iOne >= 0;
-      const guardOrderOk = hasGuardMarks
-        && iInplace < iUpdate && iUpdate < iClear
-        && iExedir < iOne;
-      if (guardOrderOk) {
-        notes.push('卸载钩子独立卸载时清数据、原地升级保留用户勾选（覆盖升级默认保留收藏 / 设置 / 阅读位置）');
-      } else if (hasGuardMarks) {
+      const iForce = hookText.indexOf(UNINSTALL_FORCE_DELETE_MARK);
+      if (iForce >= 0) {
         errors.push(
-          '卸载钩子三态分支顺序不对（应为 判断 _?= → /UPDATE 分支置 0 → $EXEDIR 判断后置 1）：'
-          + '置 0 不在 /UPDATE 分支里会吞掉用户勾选的「删除应用程序数据」，置 1 不在 $EXEDIR 判断后会误删升级数据'
+          '卸载钩子在勾选框之外强制删除应用数据（置 1）：用户不勾选「删除应用程序数据」也会被删，'
+          + '应改为全路径由确认页勾选决定'
+        );
+      } else if (iUpdate < 0 || iClear < 0) {
+        errors.push(
+          '卸载钩子缺少 /UPDATE 更新路径的数据保留保护（/UPDATE 分支内置 0）：'
+          + '更新时可能误删 state.json（收藏夹 / 设置 / 会话）与阅读位置'
+        );
+      } else if (iClear < iUpdate) {
+        errors.push(
+          '卸载钩子把置 0 写在 /UPDATE 判断之前：会无条件清零并吞掉用户勾选的「删除应用程序数据」（勾了也不删）'
         );
       } else {
-        errors.push(
-          '卸载钩子缺少升级保护：未区分独立卸载、原地升级与 /UPDATE 更新'
-          + '——覆盖安装时旧卸载器会删掉 state.json（收藏夹 / 设置 / 会话）与阅读位置，或无法按勾选删除'
-        );
+        notes.push('卸载钩子按确认页勾选处理应用数据（默认保留、勾选才删；/UPDATE 更新路径强制保留）');
       }
     } else {
       errors.push('卸载钩子未定义（installer-hooks.nsh 缺 !macro NSIS_HOOK_PREUNINSTALL）'
-        + '或 installer.nsi 未 !include 它：卸载时不会清除应用数据');
+        + '或 installer.nsi 未 !include 它：卸载时不会按勾选清除应用数据');
     }
 
     // 5) 安装钩子必须定义 POSTINSTALL 宏：分类 ProgID、候选登记与图标都在这里写。
@@ -426,12 +418,71 @@ function checkArtifacts(input) {
   }
   if (langText === null) {
     warnings.push('读不到自定义语言文件，跳过安装界面显示名校验');
-  } else if (!langText.includes(NAME_LANG_MARK) || !langText.includes(NAME_DA_LANG_MARK)) {
-    errors.push(
-      `自定义语言文件未把 ^Name / ^NameDA 覆盖为「${INSTALLER_DISPLAY_NAME}」：安装界面会显示 productName`
-    );
   } else {
-    notes.push(`安装界面显示名为「${INSTALLER_DISPLAY_NAME}」`);
+    const langProblems = [];
+    if (!langText.includes(NAME_LANG_MARK) || !langText.includes(NAME_DA_LANG_MARK)) {
+      langProblems.push('^Name / ^NameDA 未引用 QM_APP_NAME');
+    }
+    if (langText.includes('${PRODUCTNAME}') || langText.includes('{{product_name}}')) {
+      langProblems.push('升级 / 运行中 / 卸载选项文案仍使用 productName（会显示英文名）');
+    }
+    if (langProblems.length) {
+      errors.push(
+        `自定义语言文件显示名未统一为「${INSTALLER_DISPLAY_NAME}」：${langProblems.join('；')}`
+        + '——安装向导或对话框会显示英文 productName'
+      );
+    } else {
+      notes.push(`安装向导与升级 / 卸载对话框显示名为「${INSTALLER_DISPLAY_NAME}」`);
+    }
+  }
+
+  // 6c) 显示名统一的安装器执行面：快捷方式（桌面 / 开始菜单）、卸载列表、发布者与卸载清理。
+  //     只在钩子源文件里判定（宏体都在这里）；常量必须由钩子定义，语言文件与钩子共同引用。
+  if (hookText !== null) {
+    const missingDisplay = [];
+    if (!hookText.includes(DISPLAY_NAME_DEFINE_MARK)) missingDisplay.push('显示名常量 QM_APP_NAME');
+    if (!hookText.includes(PUBLISHER_DEFINE_MARK)) missingDisplay.push('发布者常量 QM_PUBLISHER');
+    if (!hookText.includes(PREFINISHPAGE_HOOK_MARK)) missingDisplay.push('完成页快捷方式钩子');
+    if (!hookText.includes(FINISH_DESKTOP_FN_MARK)) missingDisplay.push('完成页自定义快捷方式函数');
+    if (!hookText.includes(MIGRATE_SHORTCUT_MACRO_MARK)) missingDisplay.push('快捷方式迁移宏');
+    if (!hookText.includes(SHORTCUT_TARGET_MACRO_MARK) || !hookText.includes(SHORTCUT_TARGET_USE_MARK)) {
+      missingDisplay.push('中文快捷方式目标校验（防误删新建的有效快捷方式）');
+    }
+    if (!hookText.includes(MIGRATE_DESKTOP_MARK)) missingDisplay.push('桌面快捷方式迁移调用');
+    if (!hookText.includes(MIGRATE_STARTMENU_MARK)) missingDisplay.push('开始菜单快捷方式迁移调用');
+    if (missingDisplay.length) {
+      errors.push(
+        `安装器快捷方式未统一为显示名（缺 ${missingDisplay.join('、')}）：`
+        + '桌面 / 开始菜单仍会显示英文 productName 或完成页路径漏迁'
+      );
+    } else {
+      notes.push(`桌面 / 开始菜单快捷方式使用显示名「${INSTALLER_DISPLAY_NAME}」（完成页与静默路径都覆盖）`);
+    }
+
+    const missingClean = [];
+    if (!hookText.includes(DELETE_SHORTCUT_MACRO_MARK)) missingClean.push('中文快捷方式清理宏');
+    if (!hookText.includes(DELETE_DESKTOP_MARK)) missingClean.push('桌面快捷方式清理调用');
+    if (!hookText.includes(DELETE_STARTMENU_MARK)) missingClean.push('开始菜单快捷方式清理调用');
+    if (missingClean.length) {
+      errors.push(
+        `卸载未清理中文显示名快捷方式（缺 ${missingClean.join('、')}）：`
+        + '卸载后桌面 / 开始菜单会留下指向已删程序的失效快捷方式'
+      );
+    } else {
+      notes.push('卸载时清理中文显示名快捷方式（目标一致才删并取消固定）');
+    }
+
+    const missingReg = [];
+    if (!hookText.includes(DISPLAY_NAME_OVERRIDE_MARK)) missingReg.push('「应用和功能」DisplayName');
+    if (!hookText.includes(PUBLISHER_OVERRIDE_MARK)) missingReg.push('发布者 Publisher');
+    if (missingReg.length) {
+      errors.push(
+        `安装钩子未覆写卸载登记显示值（缺 ${missingReg.join('、')}）：`
+        + '「应用和功能」仍显示英文 productName / 小写厂商名'
+      );
+    } else {
+      notes.push(`「应用和功能」显示名为「${INSTALLER_DISPLAY_NAME}」、发布者为「${PUBLISHER_DISPLAY_NAME}」`);
+    }
   }
 
   // 7) bundle.resources 配置项：与 6) 独立——配置漏了，nsi 里自然也没有，
@@ -547,7 +598,7 @@ module.exports = {
   checkArtifacts, fontFaceFamilies,
   MIN_SIZE_MB, NOTICES_FILE,
   POSTINSTALL_HOOK_MARK, PREUNINSTALL_HOOK_MARK,
-  UNINSTALL_HOOK_MARK, UNINSTALL_GUARD_CLEAR_MARK, UNINSTALL_GUARD_INPLACE_MARK, UNINSTALL_GUARD_UPDATE_MARK, UNINSTALL_GUARD_EXEDIR_MARK,
+  UNINSTALL_FORCE_DELETE_MARK, UNINSTALL_GUARD_CLEAR_MARK, UNINSTALL_GUARD_UPDATE_MARK,
   CATEGORY_PROGIDS, FILETYPE_ICONS,
   FALLBACK_ICON_MARK, FALLBACK_ICON_CLEAN_MARK,
   AUTOFILE_ICON_MACRO_MARK, AUTOFILE_CLEAN_MACRO_MARK,
@@ -556,6 +607,12 @@ module.exports = {
   filetypeIconPath, filetypeIconResource,
   catDefaultIconMark, catCommandMark, catOpenWithMark, catOpenWithCleanMark, catKeyCleanMark,
   INSTALLER_DISPLAY_NAME, PRODUCT_IDENTITY_NAME, NAME_LANG_MARK, NAME_DA_LANG_MARK,
+  DISPLAY_NAME_DEFINE_MARK, PUBLISHER_DISPLAY_NAME, PUBLISHER_DEFINE_MARK,
+  PUBLISHER_OVERRIDE_MARK, DISPLAY_NAME_OVERRIDE_MARK,
+  PREFINISHPAGE_HOOK_MARK, FINISH_DESKTOP_FN_MARK,
+  MIGRATE_SHORTCUT_MACRO_MARK, MIGRATE_DESKTOP_MARK, MIGRATE_STARTMENU_MARK,
+  SHORTCUT_TARGET_MACRO_MARK, SHORTCUT_TARGET_USE_MARK,
+  DELETE_SHORTCUT_MACRO_MARK, DELETE_DESKTOP_MARK, DELETE_STARTMENU_MARK,
   FRIENDLY_APP_NAME_MARK, FRIENDLY_APP_NAME_CLEAN_MARK,
   RESERVED_FONT_NAMES, UI_ALLOWED,
 };
