@@ -273,7 +273,8 @@ export async function stepImage(delta) {
   if (index < 0) return false;
   const next = list[index + delta];
   if (!next) return false;   // 到头不循环：绕回会让人以为漏看了中间某张
-  await openTab(next);       // 走 openTab：同目录只有一个图片标签，必然命中复用分支
+  // 第三参 false：翻页不通知 onFileOpened，避免自动展开用户手动收起的左目录栏
+  await openTab(next, state.session.root, false);   // 同目录只有一个图片标签，必然命中复用分支
   return true;
 }
 
@@ -290,7 +291,8 @@ export async function goImage(page) {
   if (target === index) return false;
   const next = list[target];
   if (!next) return false;
-  await openTab(next);
+  // 同 stepImage：序号跳页也不展开左目录栏
+  await openTab(next, state.session.root, false);
   return true;
 }
 
@@ -934,10 +936,11 @@ export async function activateTab(path, followRoot = true) {
   saveState();
 }
 
-/** 打开文件的统一入口：成功后通知目录栏同步展开；会话恢复走 activateTab，不经过这里。 */
-export async function openTab(rawPath, root = state.session.root) {
+/** 打开文件的统一入口：成功后通知目录栏同步展开；会话恢复走 activateTab，不经过这里。
+ *  notify=false 留给图片翻页这类「只换当前标签内容」的操作，不打扰用户手动收起的目录栏。 */
+export async function openTab(rawPath, root = state.session.root, notify = true) {
   const ok = await doOpenTab(rawPath, root);
-  if (ok && hooks.onFileOpened) hooks.onFileOpened();
+  if (ok && notify && hooks.onFileOpened) hooks.onFileOpened();
   return ok;
 }
 
@@ -994,7 +997,7 @@ async function doOpenTab(rawPath, root = state.session.root) {
   // 内置页不占文档名额：只统计真实文件标签
   const docCount = state.session.tabs.filter((t) => !isBuiltin(t.path)).length;
   if (docCount >= TAB_LIMIT) {
-    toast('已经打开太多文件了，请关闭一些再打开新的文件。', 'warn');
+    toast(`最多同时打开 ${TAB_LIMIT} 个文件标签，请关闭一些再打开新的文件。`, 'warn');
     return false;
   }
 

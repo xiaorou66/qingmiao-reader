@@ -125,7 +125,7 @@ Var QmShortcutState
 ;
 ; 所有类型（含 .md / .markdown）都由本钩子自建 ProgID，不用 Tauri 的 fileAssociations：
 ; 它的 APP_ASSOCIATE 会抢默认程序、DefaultIcon 写死成 exe，为它写的补偿逻辑是长期维护负担。
-; 用 SHELL_CONTEXT 而不是 SHCTX：per-user / per-machine 安装都要落到同一个 hive。
+; 用 SHELL_CONTEXT 而不是 SHCTX：固定 currentUser 安装，文件关联统一落到 HKCU。
 ;
 ; 已知限制（无法通过注册表消除）：大图标及以上视图里，图片与音视频显示缩略图，
 ;   右下角会叠加「默认打开程序」的角标，取的是 shell\open\command 里的 exe 图标。
@@ -166,6 +166,19 @@ Var QmShortcutState
   ${If} $R5 == "$INSTDIR\icons\filetype\${ICON}.ico,0"
   ${OrIf} $R5 == "$INSTDIR\icons\filetype\fallback.ico,0"
     DeleteRegKey HKLM "Software\Classes\${EXT}_auto_file\DefaultIcon"
+  ${EndIf}
+  ClearErrors
+!macroend
+
+; 卸载：仅当扩展名键的 (Default) 无名值仍精确指向本安装的分类 ProgID 时清掉它。
+; 用户把轻瞄设为默认后，Windows 可能把 HKCU\Software\Classes\.md 的 (Default) 写成
+; QingMiaoReader.Markdown；只清这一条自己留下的登记，绝不碰其它程序的值，也不改
+; 受哈希保护的 HKCU\...\FileExts\.md\UserChoice（重装后默认复活属系统机制限制）。
+!macro QM_CLEAR_EXT_DEFAULT EXT PROGID
+  ClearErrors
+  ReadRegStr $R5 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+  ${If} $R5 == "${PROGID}"
+    DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" ""
   ${EndIf}
   ClearErrors
 !macroend
@@ -637,4 +650,78 @@ Var QmShortcutState
   !insertmacro QM_DELETE_SHORTCUT "$SMPROGRAMS"
   !insertmacro QM_DELETE_SHORTCUT "$DESKTOP"
 
+  ; 8) 仅清扩展名 (Default) 中指向本安装分类 ProgID 的值（不碰 UserChoice 与其它程序的值）。
+  !insertmacro QM_CLEAR_EXT_DEFAULT md QingMiaoReader.Markdown
+  !insertmacro QM_CLEAR_EXT_DEFAULT markdown QingMiaoReader.Markdown
+  !insertmacro QM_CLEAR_EXT_DEFAULT ts QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT ps1 QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT sh QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT bash QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT zsh QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT rs QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT go QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT cs QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT rb QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT php QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT sql QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT kt QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT swift QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT lua QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT r QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT pl QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT diff QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT patch QingMiaoReader.Code
+  !insertmacro QM_CLEAR_EXT_DEFAULT toml QingMiaoReader.Config
+  !insertmacro QM_CLEAR_EXT_DEFAULT ini QingMiaoReader.Config
+  !insertmacro QM_CLEAR_EXT_DEFAULT xml QingMiaoReader.Config
+  !insertmacro QM_CLEAR_EXT_DEFAULT txt QingMiaoReader.Text
+  !insertmacro QM_CLEAR_EXT_DEFAULT rst QingMiaoReader.Text
+  !insertmacro QM_CLEAR_EXT_DEFAULT log QingMiaoReader.Text
+  !insertmacro QM_CLEAR_EXT_DEFAULT env QingMiaoReader.Text
+  !insertmacro QM_CLEAR_EXT_DEFAULT mdx QingMiaoReader.Text
+  !insertmacro QM_CLEAR_EXT_DEFAULT png QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT jpg QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT jpeg QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT gif QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT webp QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT svg QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT bmp QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT ico QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT avif QingMiaoReader.Image
+  !insertmacro QM_CLEAR_EXT_DEFAULT mp4 QingMiaoReader.Video
+  !insertmacro QM_CLEAR_EXT_DEFAULT webm QingMiaoReader.Video
+  !insertmacro QM_CLEAR_EXT_DEFAULT ogv QingMiaoReader.Video
+  !insertmacro QM_CLEAR_EXT_DEFAULT mp3 QingMiaoReader.Audio
+  !insertmacro QM_CLEAR_EXT_DEFAULT m4a QingMiaoReader.Audio
+  !insertmacro QM_CLEAR_EXT_DEFAULT wav QingMiaoReader.Audio
+  !insertmacro QM_CLEAR_EXT_DEFAULT ogg QingMiaoReader.Audio
+  !insertmacro QM_CLEAR_EXT_DEFAULT oga QingMiaoReader.Audio
+  !insertmacro QM_CLEAR_EXT_DEFAULT flac QingMiaoReader.Audio
+  !insertmacro QM_CLEAR_EXT_DEFAULT css QingMiaoReader.Css
+  !insertmacro QM_CLEAR_EXT_DEFAULT scss QingMiaoReader.Css
+  !insertmacro QM_CLEAR_EXT_DEFAULT less QingMiaoReader.Css
+  !insertmacro QM_CLEAR_EXT_DEFAULT wxss QingMiaoReader.Css
+  !insertmacro QM_CLEAR_EXT_DEFAULT json QingMiaoReader.Json
+  !insertmacro QM_CLEAR_EXT_DEFAULT yaml QingMiaoReader.Yaml
+  !insertmacro QM_CLEAR_EXT_DEFAULT yml QingMiaoReader.Yaml
+  !insertmacro QM_CLEAR_EXT_DEFAULT js QingMiaoReader.Js
+  !insertmacro QM_CLEAR_EXT_DEFAULT mjs QingMiaoReader.Js
+  !insertmacro QM_CLEAR_EXT_DEFAULT cjs QingMiaoReader.Js
+  !insertmacro QM_CLEAR_EXT_DEFAULT py QingMiaoReader.Py
+  !insertmacro QM_CLEAR_EXT_DEFAULT java QingMiaoReader.Java
+  !insertmacro QM_CLEAR_EXT_DEFAULT c QingMiaoReader.C
+  !insertmacro QM_CLEAR_EXT_DEFAULT h QingMiaoReader.C
+  !insertmacro QM_CLEAR_EXT_DEFAULT cpp QingMiaoReader.C
+  !insertmacro QM_CLEAR_EXT_DEFAULT cc QingMiaoReader.C
+  !insertmacro QM_CLEAR_EXT_DEFAULT hpp QingMiaoReader.C
+  !insertmacro QM_CLEAR_EXT_DEFAULT html QingMiaoReader.Web
+  !insertmacro QM_CLEAR_EXT_DEFAULT htm QingMiaoReader.Web
+  !insertmacro QM_CLEAR_EXT_DEFAULT wxml QingMiaoReader.Web
+  !insertmacro QM_CLEAR_EXT_DEFAULT pdf QingMiaoReader.Pdf
+  !insertmacro QM_CLEAR_EXT_DEFAULT xmind QingMiaoReader.Mind
+  !insertmacro QM_CLEAR_EXT_DEFAULT mm QingMiaoReader.Mind
+
+  ; 9) 通知 Explorer 文件关联已变更、刷新图标缓存（与安装钩子第 7 步一致）。
+  ;    否则卸载后「设为默认」的扩展名仍显示已删除的类别 .ico（双击已回退，图标却留旧位图）。
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend

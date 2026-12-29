@@ -1728,13 +1728,17 @@ const MENU_H: f64 = 48.0;
 
 /// 计算菜单窗口左上角物理坐标。抽成纯函数便于单测锁住边界行为。
 ///
-/// - `cursor`: 右键时光标物理坐标（托盘图标通常在任务栏底部）
-/// - `scale`: 当前显示器缩放比，逻辑尺寸 × scale 才是物理像素
-/// - `area`: 当前显示器工作区 (x, y, width, height)，均为物理像素
+/// - `icon_rect`: 托盘图标的物理矩形 (x, y, width, height)。优先使用：
+///   菜单水平居中于图标、垂直在图标上方留 gap，定位不再随右键瞬间光标漂移。
+/// - `cursor`: 右键时光标物理坐标，仅在 `icon_rect` 缺失或尺寸为 0 时回退，
+///   保持右下对齐光标的旧行为。
+/// - `scale`: 目标显示器缩放比，逻辑尺寸 × scale 才是物理像素
+/// - `area`: 目标显示器工作区 (x, y, width, height)，均为物理像素
 ///
-/// 默认把菜单放在光标正上方偏右（右下对齐光标），空间不够时改到下方，
-/// 并始终 clamp 在工作区内，避免多屏 / 任务栏在顶部时菜单跑出屏幕。
+/// 空间不够时翻到锚点下方，并始终 clamp 在工作区内，
+/// 避免多屏 / 任务栏在顶部时菜单跑出屏幕。
 fn tray_menu_position(
+    icon_rect: Option<(f64, f64, f64, f64)>,
     cursor: (f64, f64),
     scale: f64,
     area: (i32, i32, u32, u32),
@@ -1746,12 +1750,17 @@ fn tray_menu_position(
     let (lo_x, lo_y) = (ax as f64, ay as f64);
     let (hi_x, hi_y) = (lo_x + aw as f64, lo_y + ah as f64);
 
-    // 右下角对齐光标：x 向左展开，y 在光标上方留 gap。
-    let mut x = cursor.0 - mw;
-    let mut y = cursor.1 - mh - gap;
-    // 上方空间不足则翻到光标下方。
+    let valid_rect = icon_rect.filter(|(_, _, iw, ih)| *iw > 0.0 && *ih > 0.0);
+    let (mut x, anchor_y) = match valid_rect {
+        // 图标正上方居中：x 以图标中心为锚点向两侧展开，y 在图标上边缘上方留 gap。
+        Some((ix, iy, iw, _)) => (ix + iw / 2.0 - mw / 2.0, iy),
+        // 回退：右下角对齐光标。
+        None => (cursor.0 - mw, cursor.1),
+    };
+    let mut y = anchor_y - mh - gap;
+    // 上方空间不足则翻到锚点下方。
     if y < lo_y {
-        y = cursor.1 + gap;
+        y = anchor_y + gap;
     }
     // 始终夹在工作区内（含菜单自身尺寸）。
     if x < lo_x {
@@ -1766,19 +1775,42 @@ fn tray_menu_position(
     (x, y)
 }
 
-/// 把自绘菜单弹到光标处。菜单窗口不存在时静默返回——它和托盘同批创建，
+/// 把自绘菜单弹到托盘图标正上方。菜单窗口不存在时静默返回——它和托盘同批创建，
 /// 缺失只可能是窗口创建失败，此时托盘左键仍可显示主窗口，不至于卡死。
-fn popup_tray_menu(app: &AppHandle, cursor: PhysicalPosition<f64>) {
-    logger::info(
-        "app",
-        format!("托盘右键 @({:.0},{:.0})，弹出自绘菜单", cursor.x, cursor.y),
-    );
+fn popup_tray_menu(app: &AppHandle, cursor: PhysicalPosition<f64>, rect: tauri::Rect) {
     let Some(w) = app.get_webview_window("tray-menu") else {
         logger::warn("app", "自绘菜单窗口不存在，托盘右键未响应");
         return;
     };
-    let scale = w.scale_factor().unwrap_or(1.0);
-    let monitor = w.current_monitor().ok().flatten();
+    // tray 事件的 rect 可能是物理或逻辑单位，先统一换算为物理像素。
+    let initial_scale = w.scale_factor().unwrap_or(1.0);
+    let pos = rect.position.to_physical::<f64>(initial_scale);
+    let size = rect.size.to_physical::<f64>(initial_scale);
+    let icon_rect = if size.width > 0.0 && size.height > 0.0 {
+        Some((pos.x, pos.y, size.width, size.height))
+    } else {
+        None
+    };
+    logger::info(
+        "app",
+        format!(
+            "托盘右键 @({:.0},{:.0})，图标 {:?}，弹出自绘菜单",
+            cursor.x, cursor.y, icon_rect
+        ),
+    );
+    // 按图标中心找所在显示器，避免隐藏窗口的默认显示器与任务栏不在同一屏时缩放/工作区取错。
+    let anchor_point = icon_rect
+        .map(|(ix, iy, iw, ih)| (ix + iw / 2.0, iy + ih / 2.0))
+        .unwrap_or((cursor.x, cursor.y));
+    let monitor = w
+        .monitor_from_point(anchor_point.0, anchor_point.1)
+        .ok()
+        .flatten()
+        .or_else(|| w.current_monitor().ok().flatten());
+    let scale = monitor
+        .as_ref()
+        .map(|m| m.scale_factor())
+        .unwrap_or(initial_scale);
     let area = monitor
         .as_ref()
         .map(|m| {
@@ -1786,7 +1818,7 @@ fn popup_tray_menu(app: &AppHandle, cursor: PhysicalPosition<f64>) {
             (wa.position.x, wa.position.y, wa.size.width, wa.size.height)
         })
         .unwrap_or((0, 0, 1920, 1080)); // 取不到监视器时的安全兜底
-    let (x, y) = tray_menu_position((cursor.x, cursor.y), scale, area);
+    let (x, y) = tray_menu_position(icon_rect, (cursor.x, cursor.y), scale, area);
     let _ = w.set_position(PhysicalPosition::new(x, y));
     let _ = w.show();
     let _ = w.set_focus();
@@ -2085,6 +2117,7 @@ fn main() {
                             button,
                             button_state: MouseButtonState::Up,
                             position,
+                            rect,
                             ..
                         } = event
                         {
@@ -2093,7 +2126,7 @@ fn main() {
                                 // 窗口已显示时再点保持原状，要收回就点窗口自己的关闭按钮。
                                 MouseButton::Left => show_main_window(h),
                                 // 自绘可用时弹自绘窗口；否则交给原生菜单（不重复弹）。
-                                MouseButton::Right if menu_ok => popup_tray_menu(h, position),
+                                MouseButton::Right if menu_ok => popup_tray_menu(h, position, rect),
                                 _ => {}
                             }
                         }

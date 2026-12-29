@@ -593,26 +593,56 @@ fn close_hides_only_when_tray_is_ready() {
 }
 
 #[test]
-fn tray_menu_anchors_above_cursor_aligned_right() {
-    // 常规：托盘在底部，菜单出现在光标上方，右边缘贴光标，scale=1。
-    let (x, y) = tray_menu_position((1000.0, 900.0), 1.0, (0, 0, 1920, 1080));
-    assert_eq!(x, 1000.0 - MENU_W); // 右下对齐：右边缘 = 光标 x
-    assert_eq!(y, 900.0 - MENU_H - 6.0); // 上方留 6px gap
+fn tray_menu_centers_above_icon_rect() {
+    // 有图标矩形时：菜单水平居中于图标、垂直在图标上边缘上方留 6px gap。
+    // 光标故意给一个远离图标的坐标，验证定位不再受右键瞬间光标漂移影响。
+    let (x, y) = tray_menu_position(
+        Some((1000.0, 900.0, 24.0, 24.0)),
+        (1500.0, 900.0),
+        1.0,
+        (0, 0, 1920, 1080),
+    );
+    assert_eq!(x, 1000.0 + 12.0 - MENU_W / 2.0);
+    assert_eq!(y, 900.0 - MENU_H - 6.0);
+}
+
+#[test]
+fn tray_menu_falls_back_to_cursor_when_rect_missing_or_empty() {
+    // 矩形缺失或尺寸为 0 时退回旧的「右下对齐光标」行为。
+    let area = (0, 0, 1920, 1080);
+    assert_eq!(
+        tray_menu_position(None, (1000.0, 900.0), 1.0, area),
+        (1000.0 - MENU_W, 900.0 - MENU_H - 6.0)
+    );
+    assert_eq!(
+        tray_menu_position(Some((1000.0, 900.0, 0.0, 0.0)), (1000.0, 900.0), 1.0, area),
+        (1000.0 - MENU_W, 900.0 - MENU_H - 6.0)
+    );
 }
 
 #[test]
 fn tray_menu_flips_below_when_no_room_above() {
-    // 任务栏在顶部：光标 y 很小，上方放不下，菜单翻到光标下方。
-    let (_, y) = tray_menu_position((500.0, 30.0), 1.0, (0, 0, 1920, 1080));
+    // 任务栏在顶部：图标 y 很小，上方放不下，菜单翻到图标下方。
+    let (_, y) = tray_menu_position(
+        Some((500.0, 30.0, 24.0, 24.0)),
+        (500.0, 30.0),
+        1.0,
+        (0, 0, 1920, 1080),
+    );
     assert_eq!(y, 30.0 + 6.0); // 翻到下方
     assert!(y >= 0.0);
 }
 
 #[test]
 fn tray_menu_clamps_inside_work_area_at_high_dpi() {
-    // 高 DPI（scale=1.5）菜单宽 225px，光标贴近左边时右下对齐会越出左边界，
+    // 高 DPI（scale=1.5）菜单宽 225px，图标贴近左边时居中会越出左边界，
     // 必须被 clamp 到 0。这条是真会触发 clamp 的场景，不是恒真断言。
-    let (x, y) = tray_menu_position((10.0, 500.0), 1.5, (0, 0, 1920, 1080));
+    let (x, y) = tray_menu_position(
+        Some((10.0, 500.0, 24.0, 24.0)),
+        (10.0, 500.0),
+        1.5,
+        (0, 0, 1920, 1080),
+    );
     let mw = MENU_W * 1.5;
     let mh = MENU_H * 1.5;
     assert_eq!(x, 0.0, "左边界未 clamp: {x}");

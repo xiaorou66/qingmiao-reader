@@ -149,14 +149,54 @@ export function recordNow(path) {
 
 let scrollTimer = null;
 
-/** 滚动停止 250ms 后记录。 */
+/** 滚动停止 250ms 后记录；窗口尺寸变化期间暂停记录，避免被动滚动污染存档。 */
 export function initPositionRecorder() {
   const sc = $('#scroller');
   if (!sc) return;
+  let resizing = false;
+  let resizeSeq = 0;
+  let resizeTimer = null;
+  /** 用户最后一次主动停稳的位置（只存内存，不写盘）+ 文档归属。
+   *  resize 事件到达时浏览器可能已经夹过 scrollTop，现场采集会拿到被污染的位置，
+   *  所以必须由「resize 之前」的主动滚动提供锚点；带 path 防止切标签后套错文档。
+   *  @type {{path:string, anchor:object}|null} */
+  let lastStableAnchor = null;
+  let anchorBeforeResize = null;
+
   sc.addEventListener('scroll', () => {
+    if (resizing) return;
     clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(recordNow, 250);
+    scrollTimer = setTimeout(() => {
+      recordNow();
+      lastStableAnchor = { path: renderedPath, anchor: captureAnchor() };
+    }, 250);
   }, { passive: true });
+
+  window.addEventListener('resize', () => {
+    const my = ++resizeSeq;
+    if (!anchorBeforeResize && samePath(state.session.active, renderedPath)) {
+      // 首次进入连续 resize：优先用 resize 之前采好的同文档锚点，否则现场采一次兜底
+      anchorBeforeResize = (lastStableAnchor && samePath(lastStableAnchor.path, renderedPath))
+        ? lastStableAnchor.anchor
+        : captureAnchor();
+    }
+    resizing = true;
+    clearTimeout(scrollTimer);
+    clearTimeout(resizeTimer);
+    // 只在拖窗结束后做一次重定位：大文档按块锚点钉回原段落，
+    // 普通文档按同一比例恢复（比例法本身无法精确到段落，但至少不会被 resize 改写存档）。
+    resizeTimer = setTimeout(async () => {
+      if (my !== resizeSeq) return;
+      const anchor = anchorBeforeResize;
+      anchorBeforeResize = null;
+      if (anchor && samePath(state.session.active, renderedPath)) {
+        await applyAnchor(anchor);
+      }
+      if (my !== resizeSeq) return;
+      resizing = false;
+      clearTimeout(scrollTimer);   // applyAnchor 自身引发的 scroll 不再重复写盘
+    }, 250);
+  });
 }
 
 /**

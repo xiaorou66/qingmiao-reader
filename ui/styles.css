@@ -598,7 +598,7 @@ input { font: inherit; color: inherit; }
 .filter-ico.is-clear { pointer-events: auto; cursor: pointer; }
 .filter-ico.is-clear:hover { color: var(--text); }
 
-#tree { flex: 1 1 auto; overflow: auto; padding: 10px 0 4px; }
+#tree { flex: 1 1 auto; overflow: auto; overflow-anchor: none; padding: 10px 0 4px; }
 
 .tnode {
   display: flex;
@@ -896,7 +896,9 @@ input { font: inherit; color: inherit; }
 #netbar .bar-btn[data-net="close"]:active { background: var(--netbar-close-active-bg, var(--danger-soft)); color: var(--danger-strong); }
 
 /* ── 阅读区 ─────────────────────────────────────────────── */
-#scroller { flex: 1 1 auto; min-width: 0; overflow: auto; background: var(--bg); }
+/* 容器查询只挂在 #scroller 上：图片/PDF/音视频/脑图是它的兄弟节点，
+   边距自适应严格限定在 md / 文本 / 代码 / 配置，不触碰其它查看器。 */
+#scroller { flex: 1 1 auto; min-width: 0; overflow: auto; background: var(--bg); container-type: inline-size; }
 
 /* 纯文本 / 代码 / 配置视图顶部的文件名标题条（Markdown 不显示，保持原样）：
    与 #doc 同宽居中、左右内边距与 #doc 对齐；随正文一起滚动、不加分隔线，避免多占阅读区高度。 */
@@ -904,7 +906,7 @@ input { font: inherit; color: inherit; }
   width: clamp(700px, 100%, 1660px);
   margin: 0 auto;
   box-sizing: border-box;
-  padding: 20px 32px 0;
+  padding: 20px clamp(32px, 3.6cqw, 72px) 0;
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
@@ -968,7 +970,8 @@ input { font: inherit; color: inherit; }
 #doc {
   width: clamp(700px, 100%, 1660px);  /* 下限 840→700：展开大纲(220)时净宽仅 702，840 会顶出横向滚动条 */
   margin: 0 auto;
-  padding: 28px 32px 96px;
+  /* 左右边距随内容区宽度自适应（3.6cqw，32~72px）：宽窗口/收起边栏时不再贴边 */
+  padding: 28px clamp(32px, 3.6cqw, 72px) 96px;
   font-family: var(--doc-font-family);
   font-size: var(--doc-font-size);
   line-height: var(--doc-line-height);
@@ -1801,6 +1804,9 @@ body.is-dragover::after {
   border-radius: 8px;
   box-shadow: 0 3px 3px rgba(0, 0, 0, .12);
 }
+/* 图片预览工具条背景半透明，让下方图片透出一点；只作用于 #imgview，
+   共用 .iv-bar 的 PDF 工具条（.iv-bar.pv-bar）保持不透明。用 color-mix 自动跟随三套主题。 */
+#imgview .iv-bar { background: color-mix(in srgb, var(--surface) 85%, transparent); }
 .iv-bar[hidden] { display: none; }
 /* 按钮默认底色/描边与 PDF 工具条 .pv-bar 按钮一致（白底 --bg + 深描边 --border-strong），
    不再是 --surface-2 灰底。hover / 选中 / 按下沿用下方三档规则，图片与 PDF 共用（PDF 的条同时带 .iv-bar 类） */
@@ -1994,7 +2000,7 @@ body.is-dragover::after {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  padding: 24px;
+  padding: 24px 40px;   /* 左右每侧 40px：大视频/音频与容器边沿留出呼吸感；上下维持 24px */
 }
 .mediaview[hidden] { display: none; }
 /* 深色主题不加内描边与内阴影：底已压到近黑，再叠暗色阴影只会发糊；内阴影只给三个浅色主题。 */

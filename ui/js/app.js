@@ -777,6 +777,17 @@ function initShortcuts() {
   // 再到 document 被阻止默认行为——只压掉内核菜单，不影响已弹出的应用菜单。
   document.addEventListener('contextmenu', (e) => e.preventDefault());
 
+  // 正文复制反馈（md / 文本 / 代码 / 配置）：PDF 文字层的同类提示在 pdfview.js 里，
+  // 两者判定范围互斥、不会双弹；代码块/图表的「复制」按钮走 clipboard API，不触发 copy 事件。
+  document.addEventListener('copy', () => {
+    const sel = window.getSelection();
+    const doc = $('#doc');
+    if (!sel || sel.isCollapsed || !doc) return;
+    if (!sel.anchorNode || !doc.contains(sel.anchorNode)) return;
+    if (!sel.toString().trim()) return;
+    toast('已复制', 'ok');
+  });
+
   document.addEventListener('keydown', (e) => {
     // 在输入框里打字时不抢应用级快捷键：否则 Ctrl+W / B / O / R 会一边打字一边关标签、
     // 收目录树、弹对话框，用户根本拦不住。Escape 例外——它本来就是「退出当前上下文」，

@@ -263,7 +263,7 @@ function createView(box, path, stat, nav) {
   function fitScale() {
     if (!st.natW || !st.natH) return 1;
     const r = stage.getBoundingClientRect();
-    const availW = Math.max(40, r.width - 48);
+    const availW = Math.max(40, r.width - 176);
     const availH = Math.max(40, r.height - 96);
     return Math.min(availW / st.natW, availH / st.natH, MAX_SCALE);
   }

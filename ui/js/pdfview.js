@@ -24,7 +24,7 @@ const MAX_RENDER = 2;
 /** 滚动静默 / 画布空闲多久后才开始建文字层（低优先级，让路画布） */
 const TEXT_IDLE_MS = 120;
 /** 容器左右留白合计（px），适配宽度时从容器宽里扣 */
-const PAD_X = 32;
+const PAD_X = 64;
 /** 加载态延迟出现（ms）：小 PDF 常在 150ms 内读完，立刻挂状态会闪一下文字；超过才露转圈 + 文案。 */
 export const PDF_LOADING_DELAY_MS = 150;
 /** 滚过该距离才显示返回顶部按钮（与 backtotop.js 的 SHOW_AT 一致） */
@@ -133,6 +133,20 @@ function attachSelLayer(layer) {
   window.addEventListener('blur', () => { isPointerDown = false; selLayers.forEach(selReset); }, { signal });
   document.addEventListener('keyup', () => { if (!isPointerDown) selLayers.forEach(selReset); }, { signal });
   document.addEventListener('selectionchange', selOnChange, { signal });
+  // 文字复制反馈：只在选区确实落在 PDF 文字层且非空时提示，
+  // 不拦截原生复制；监听随文字层一起释放（共用 selAbort），无常驻开销。
+  document.addEventListener('copy', () => {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+    if (!selection.toString().trim()) return;
+    const range = selection.getRangeAt(0);
+    for (const layer of selLayers.keys()) {
+      if (range.intersectsNode(layer)) {
+        toast('已复制', 'ok');
+        return;
+      }
+    }
+  }, { signal });
 }
 
 function detachSelLayer(layer) {
